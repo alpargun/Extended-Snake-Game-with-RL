@@ -1,0 +1,13 @@
+[project]
+name = "snake-rl"
+version = "0.1.0"
+description = "Deep RL from pixels on an accelerating Snake game"
+requires-python = ">=3.12"
+dependencies = [
+    "gymnasium==1.4.0",
+    "numpy>=2.5.5",
+    "pygame-ce>=2.5.8",
+    "scikit-learn>=1.9.1",
+    "stable-baselines3==2.9.2",
+    "torch==2.15.0",
+]

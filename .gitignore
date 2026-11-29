@@ -1,0 +1,13 @@
+.venv/
+__pycache__/
+.DS_Store
+*.log
+
+# outputs of training and evaluation
+runs/
+runs_unshaped/
+results/
+
+# course material and the discarded first version
+*.pdf
+old/
