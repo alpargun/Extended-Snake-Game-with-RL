@@ -28,16 +28,19 @@ class VisualSnake(gym.Wrapper):
     with a length drawn uniformly from lengths (inclusive). Otherwise the episode
     uses the default start.
 
+    repeat is the number of env steps per agent step. The action is applied on
+    the first one and the others send no input, so the physics stay at 60 Hz.
+
     shaping_gamma adds the potential-based term gamma * phi(s') - phi(s) to the
     reward (training only). None returns the reward of the env.
     """
 
-    def __init__(self, env, p_random=0.0, lengths=(5, 40), shaping_gamma=None):
+    def __init__(self, env, p_random=0.0, lengths=(5, 40), repeat=1, shaping_gamma=None):
         super().__init__(env)
         cfg = env.unwrapped.config
         self.observation_space = spaces.Box(0, 255, (cfg.size, cfg.size, 3), np.uint8)
         self.p_random, self.lengths = p_random, lengths
-        self.shaping_gamma = shaping_gamma
+        self.repeat, self.shaping_gamma = repeat, shaping_gamma
         self.default_length = cfg.initial_length
         self.rng = np.random.default_rng()
 
@@ -57,8 +60,13 @@ class VisualSnake(gym.Wrapper):
     def step(self, action):
         game = self.env.unwrapped.game
         v0 = game.speed
-        obs, reward, terminated, truncated, info = self.env.step(action)
-        accel = (game.speed - v0) / self.env.unwrapped.dt  # mean over the step, cells/s^2
+        reward = 0.0
+        for i in range(self.repeat):
+            obs, r, terminated, truncated, info = self.env.step(action if i == 0 else 0)
+            reward += r
+            if terminated or truncated:
+                break
+        accel = (game.speed - v0) / ((i + 1) * self.env.unwrapped.dt)  # mean since the last frame, cells/s^2
         if self.shaping_gamma is not None:
             phi = self._potential()
             reward += self.shaping_gamma * phi - self.phi
