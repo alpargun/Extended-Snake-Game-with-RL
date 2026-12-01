@@ -5,8 +5,9 @@ __pycache__/
 
 # outputs of training and evaluation
 runs/
-runs_unshaped/
+runs_*/
 results/
+data*/
 
 # course material and the discarded first version
 *.pdf
