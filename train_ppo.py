@@ -10,17 +10,18 @@ import numpy as np
 import stable_baselines3
 import torch
 from stable_baselines3 import PPO
+from stable_baselines3.common.callbacks import BaseCallback, CheckpointCallback
 from stable_baselines3.common.env_util import make_vec_env
 from stable_baselines3.common.torch_layers import BaseFeaturesExtractor
 from stable_baselines3.common.vec_env import VecFrameStack
 from torch import nn
 
-from evaluate import MAX_STEPS, evaluate
+from evaluate import MAX_STEPS, REPEAT, evaluate
 from rbf import RBF
 from visual_env import VisualSnake
 
 RUNS = Path(__file__).with_name("runs")
-N_STACK = 4   # consecutive frames, 67 ms of history
+N_STACK = 4   # consecutive frames
 N_ENVS = 8
 P_RANDOM = 0.5  # share of training episodes with a random start and length
 PPO_KWARGS = dict(n_steps=512, batch_size=256, n_epochs=4, learning_rate=2.5e-4,
@@ -59,6 +60,18 @@ class SnakeExtractor(BaseFeaturesExtractor):
         return self.encoder(obs)
 
 
+class FoodLogger(BaseCallback):
+    """Adds the mean food score of the last 100 episodes to the SB3 log."""
+
+    def _on_step(self):
+        return True
+
+    def _on_rollout_end(self):
+        scores = [episode["score"] for episode in self.model.ep_info_buffer]
+        if scores:
+            self.logger.record("rollout/ep_food_mean", np.mean(scores))
+
+
 class StackedPolicy:
     """Gives evaluate() frames to the model the way VecFrameStack does in training."""
 
@@ -77,27 +90,29 @@ class StackedPolicy:
 def make_env():
     # shaped reward in training, evaluate() uses the reward of the env
     return VisualSnake(gym.make("Snake-v0", max_steps=MAX_STEPS), p_random=P_RANDOM,
-                       shaping_gamma=PPO_KWARGS["gamma"])
+                       repeat=REPEAT, shaping_gamma=PPO_KWARGS["gamma"])
 
 
 def train(method, seed, steps, device):
     name = f"ppo_{method}_seed{seed}"
     run = RUNS / name
     env = make_vec_env(make_env, n_envs=N_ENVS, monitor_dir=str(run),
-                       monitor_kwargs=dict(info_keywords=("score", "collision")))
+                       monitor_kwargs=dict(info_keywords=("score", "collision", "steps")))
     env = VecFrameStack(env, N_STACK)
     policy_kwargs = dict(features_extractor_class=SnakeExtractor,
                          features_extractor_kwargs=dict(n_stack=N_STACK, use_rbf=method == "rbf"),
                          net_arch=dict(pi=[64], vf=[64]), normalize_images=False)
     # env i is seeded with 1000 * seed + i, so runs with different seeds share no episodes
-    model = PPO("CnnPolicy", env, seed=1000 * seed, device=device, verbose=1,
+    model = PPO("CnnPolicy", env, seed=1000 * seed, device=device, verbose=1, tensorboard_log=str(RUNS / "tb"),
                 policy_kwargs=policy_kwargs, **PPO_KWARGS)
     start = time.time()
-    model.learn(steps)
+    # a checkpoint every 1M steps, so a long run can be inspected or resumed
+    checkpoints = CheckpointCallback(1_000_000 // N_ENVS, str(run), name_prefix="model")
+    model.learn(steps, callback=[checkpoints, FoodLogger()], tb_log_name=name)
     minutes = (time.time() - start) / 60
     model.save(run / "model")
     config = dict(method=method, seed=seed, steps=steps, train_minutes=minutes, device=str(model.device),
-                  n_stack=N_STACK, n_envs=N_ENVS, p_random=P_RANDOM, max_steps=MAX_STEPS, **PPO_KWARGS,
+                  n_stack=N_STACK, n_envs=N_ENVS, repeat=REPEAT, p_random=P_RANDOM, max_steps=MAX_STEPS, **PPO_KWARGS,
                   reward="env reward + gamma * phi(s') - phi(s), phi = 1 - manhattan(head, food) / 160",
                   platform=platform.platform(), python=platform.python_version(), torch=torch.__version__,
                   stable_baselines3=stable_baselines3.__version__, gymnasium=gym.__version__)
