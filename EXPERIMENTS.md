@@ -1,0 +1,101 @@
+# Experiment log
+
+Held-out evaluation: seeds 10000 to 10049, 60 s limit, env reward, 60 Hz, most probable action.
+Two start protocols: default start / random safe start with length 5 to 40.
+Numbers are mean ± standard deviation over episodes, one training seed unless stated.
+"Food a / b" means default start / random start.
+
+## Data
+
+| ID | Dataset | Content | Files |
+|---|---|---|---|
+| D1 | 400 episodes, 600 steps max | 183,811 train frames, 232 food eaten, mean speed 8.3 cells/s | `data_v1/` |
+| D2 | 1,500 episodes, 300 steps max | 405,395 train frames, 203 food eaten, 40,666 validation and 41,154 test frames | `data/` |
+
+Episode mix in both: scripted expert, expert with 10% random actions, wanderer, wanderer. Half use random starts.
+Collision-risk labels in D2 train: wall 343, body 206, boundary 489 of 405,395.
+
+## Baselines without imitation
+
+| ID | Method | Setup | Result | Files |
+|---|---|---|---|---|
+| E01 | Random actions | 50 episodes per protocol | Food 0.00 / 0.00. Survival 1.0 s / 0.8 s. Ends by body collision in 96 of 100 | `results/random.csv` |
+| E02 | PPO, frame-stack CNN, raw RGB, env reward | 250k steps, 8 envs | 3 food in 999 training episodes. Held-out food 0.00 / 0.00, survival 4.4 s / 4.1 s | `runs_unshaped/ppo_raw_seed0` |
+| E03 | E02 with potential-based shaping | 1M steps | 15 food in 2,890 training episodes. Held-out food 0.00 / 0.02, survival 4.6 s / 3.9 s | `runs_60hz_shaped/ppo_raw_seed0` |
+| E04 | E03 with a larger budget | Stopped at 21.5M of 30M steps | 203 food in 30,657 training episodes, 0.005 to 0.011 per episode throughout. Episode length grew from 455 to 845 steps. No final evaluation | `runs/ppo_raw_seed0` |
+| E21 | PPO from scratch, ego-centered policy, raw RGB, shaped | 3M steps, 16 envs, lr 2.5e-4 | Food 0.00 / 0.02. Survival 58.9 s / 48.9 s. 86 of 100 episodes reach the time limit. 12 food in 4,336 training episodes | `runs/ppo_ego_raw_scratch_seed0` |
+| E22 | PPO from scratch, ego-centered policy, RBF, shaped | 3M steps | Running | `runs/ppo_ego_rbf_scratch_seed0` |
+
+## World models
+
+Validation numbers at step 10,000. Head and food: share of frames with the pixel reconstructed, one step ahead / 24 steps open loop.
+
+| ID | Latent | Objective | Data | Head | Food | Other | Files |
+|---|---|---|---|---|---|---|---|
+| E05 | Vector RSSM | Reconstruction | D1 | 0.00 | 0.00 | Collapsed. KL at the free-bits floor, direction at chance. Stopped at step 4,400 | `runs_v1/world_model_recon` |
+| E06 | Vector RSSM | JEPA (SIGReg) | D1 | 0.005 | 0.000 | Decoder loss 508 validation vs 267 train. SIGReg 419 to 65 | `runs_v1/world_model_jepa` |
+| E07 | Spatial ConvGRU | Reconstruction | D1 | 0.78 / 0.67 | 0.63 / 0.61 | Loss 72 train vs 387 validation. Direction 2.34. Reward recall 0.00 | `runs_v1/conv_world_model_recon` |
+| E08 | Spatial ConvGRU | JEPA (SIGReg) | D1 | 0.50 / 0.38 | 0.42 / 0.32 | Direction 0.89. SIGReg 33 | `runs_v1/conv_world_model_jepa` |
+| E09 | Spatial ConvGRU | Reconstruction | D2 | 0.86 / 0.77 | 0.89 / 0.87 | Loss 92 train vs 197 validation. Direction 1.65. Reward recall 0.10 | `runs/conv_world_model_recon` |
+| E10 | Spatial ConvGRU | JEPA (SIGReg) | D2 | 0.59 / 0.44 | 0.76 / 0.69 | Direction 0.54. SIGReg 32. Reward recall 0.00 | `runs/conv_world_model_jepa` |
+
+Direction is a cross-entropy, 1.39 is chance. For JEPA the decoder is trained on detached latents, so head and food are a probe.
+E07 to E10 use pixel loss weights 1 / 10 / 100 (background / wall and body / food and head). E09 and E10 add reward class weights.
+Rollout figure for E09: `runs/conv_world_model_recon/rollout.png`. Walls, food and snake position are right. The imagined head spreads over several cells and barely moves in 24 steps.
+
+## Imitation
+
+Expert reference: holding the expert's direction scores 17.8 food per 60 s on 12 held-out seeds (quick test, not saved to a file).
+
+| ID | Policy input | Labels | Training | Episodes | Food | Survival | Files |
+|---|---|---|---|---|---|---|---|
+| E11 | Frozen world-model state (E09) | Press once | Cloning | 20 | 0.00 / 0.00 | 4.7 s / 4.5 s | `runs_v1/clone_recon_press_once.csv` |
+| E12 | Frozen world-model state (E10) | Press once | Cloning | 20 | 0.00 / 0.00 | 6.1 s / 5.4 s | `runs_v1/clone_state_jepa_press_once.csv` |
+| E13 | Frozen world-model state (E09) | Hold direction | Cloning | 20 | 0.00 / 0.00 | 7.5 s / 5.4 s | `runs_v1/clone_state_recon_held.csv` |
+| E14 | Ego-centered frame, RBF | Hold direction | Cloning, 5k steps | 20 | 2.00 ± 1.82 / 1.95 ± 1.75 | 18.4 s / 20.9 s | `runs_v1/clone_rbf_bc_only` |
+| E15 | Ego-centered frame, RBF | Hold direction | Cloning + 3 DAgger rounds | 20 | 3.70 ± 3.15 / 3.35 ± 3.00 | 31.8 s / 31.1 s | Overwritten, numbers from the run |
+| E16 | Ego-centered frame, RBF | Hold direction, ties by visible motion | Cloning + 6 DAgger rounds | 50 | 5.02 ± 3.07 / 4.48 ± 2.76 | 35.7 s / 38.2 s | `runs_v1/clone_rbf_dagger6` |
+| E17 | Ego-centered frame, raw RGB | Same as E16 | Cloning + 6 DAgger rounds | 20 | 3.65 ± 2.61 / 2.95 ± 2.60 | 27.6 s / 23.2 s | `runs/clone_raw` |
+
+E14: validation accuracy 0.931, on turn rows 0.844. E16: the policy disagrees with the expert on about 19% of the frames it visits itself.
+Label test: a player that follows the label 93% of the time and presses randomly otherwise scores 1.3 food per 30 s, against 9.3 at 100% (6 episodes).
+
+## PPO on the cloned policy
+
+| ID | Start | Reward | PPO settings | Food | Survival | Time limit reached | Files |
+|---|---|---|---|---|---|---|---|
+| E18 | E16 | Env reward | 8 envs x 512 steps, lr 3e-5, 1M steps | 3.88 ± 2.91 / 3.42 ± 2.03 | 41.6 s / 39.8 s | 30 of 100 | `runs_v1/ppo_ego_rbf_seed0_env_reward` |
+| E19 | E16 | Shaped | 16 envs x 1024 steps, lr 1e-5, 3M steps | 5.58 ± 2.90 / 4.76 ± 2.87 | 43.8 s / 43.2 s | 44 of 100 | `runs/ppo_ego_rbf_seed0` |
+| E20 | E17 (raw RGB) | Shaped | Same as E19 | 4.48 ± 2.77 / 4.22 ± 2.49 | 37.0 s / 32.8 s | 19 of 100 | `runs/ppo_ego_raw_seed0` |
+
+50 episodes per protocol. E16 on the same episodes: 26 of 100 reach the time limit.
+
+## Design choices and the experiments behind them
+
+| Choice | Evidence | Caveat |
+|---|---|---|
+| Imitation before PPO | E04 and E21: PPO from scratch eats almost nothing after 21.5M and 3M steps. E16: 5.0 food | |
+| DAgger after cloning | E14 to E16: 2.0 to 5.0 food | Label change between E15 and E16 |
+| Hold-direction labels | Press-once labels are 70% "no input". Holding plays like the expert (17.8 food in both cases) | E11 vs E13 still both 0 food |
+| Ego-centered policy input | E13 vs E14: same labels, 0.00 vs 2.00 food | Network also differs |
+| Spatial latent for the world model | E05, E06 vs E07, E08: head and food 0.00 vs 0.4 to 0.8 | |
+| More and shorter episodes (D2) | E07 vs E09: validation loss 387 to 197, food 0.61 to 0.87 | Reward weights added at the same time |
+| Reconstruction vs JEPA | E09 vs E10: reconstruction keeps head and food better, JEPA reads direction better | One seed, 10k steps, JEPA still improving |
+| RBF vs raw RGB | E19 vs E20 and E16 vs E17: RBF ahead on food and survival | One seed. E17 has 20 episodes |
+| Larger batches, shaped reward, lower lr for PPO | E18 vs E19: 3.88 vs 5.58 food | Three changes at once |
+| Pixel loss weights | Without them the loss stayed at the all-background value for 300 steps. With them it left that value at step 900 | Not run to the same length without weights |
+| Staying at 60 Hz | Both options allowed by the instructor | Action repeat not tested yet |
+| SIGReg instead of VICReg | Not compared. VICReg only ran a 300-step smoke test | |
+
+## To run
+
+- [ ] E22 finish: PPO from scratch, ego-centered policy, RBF
+- [ ] Action repeat of 4: PPO from scratch, to test whether the 60 Hz action rate explains E04
+- [ ] Expert reference with `evaluate()` on the 50 held-out seeds, saved to `results/`
+- [ ] Perception network: label metrics on the test split (head position, direction, speed, acceleration, collision risk)
+- [ ] RBF + perception pretraining, then PPO
+- [ ] Seeds 1 and 2 for E16, E17, E19, E20
+- [ ] E17 on 50 episodes
+- [ ] World models on the test split, with a stricter open-loop measure
+- [ ] PPO on imagined rollouts (time-boxed)
+- [ ] Learning curves, demo clips, final rollout figure
