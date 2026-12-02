@@ -111,7 +111,8 @@ Deaths: body 25 (mean length 129), wall 17 (mean length 107), boundary 1. The po
 ## To run
 
 - [ ] Symmetry augmentation in cloning (`clone.py --symmetry`), compared with E24
-- [ ] Action repeat of 4: PPO from scratch, to test whether the 60 Hz action rate explains E04
+- [ ] Action repeat of 4: PPO from scratch with the ego-centered policy (`finetune_ppo.py --scratch --repeat 4`), compared with E22
+- [ ] Same with the shaping term scaled by 4 (`--shaping 4`)
 - [ ] Expert reference with `evaluate()` on the 50 held-out seeds, saved to `results/`
 - [ ] Perception network: label metrics on the test split (head position, direction, speed, acceleration, collision risk)
 - [ ] RBF + perception pretraining, then PPO
