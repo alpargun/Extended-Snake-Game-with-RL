@@ -58,9 +58,11 @@ Expert reference: holding the expert's direction scores 17.8 food per 60 s on 12
 | E17 | Ego-centered frame, raw RGB | Same as E16 | Cloning + 6 DAgger rounds | 20 | 3.65 ± 2.61 / 2.95 ± 2.60 | 27.6 s / 23.2 s | `runs_v1/clone_raw_dagger6` |
 | E23 | Ego-centered frame, RBF, far view at full detail (strided convolutions, no pooling) | Same as E16 | Cloning, stopped in DAgger round 1 | 100 (training seeds) | 0.14 | | `runs_v1/clone_rbf_full_far_view` |
 | E24 | Ego-centered frame, RBF (network of E16) | Same as E16 | Cloning + 8 DAgger rounds of 100 full 60 s episodes, one frame per cell move | 20 | 5.85 ± 2.67 / 5.00 ± 3.94 | 43.7 s / 38.1 s | `runs_v1/clone_rbf_dagger8` |
+| E26 | Same as E24, trained on random mirror images and rotations (`--symmetry`) | Same as E16 | Cloning + 1 DAgger round (short check) | 5 | 6.00 ± 3.16 / 5.20 ± 2.32 | 47.8 s / 30.6 s | `runs_v1/clone_rbf_sym_check` |
 
 E23: training loss 0.07, validation accuracy fell from 0.73 to 0.64 (turn rows 0.32). The network memorized the training mazes. E14 reaches 0.93 with the pooled far view.
 E24: 357k frames in total. The disagreement with the expert on the policy's own frames stayed between 0.21 and 0.25 in all 8 rounds while food per round rose from 2.4 to 5.6. Diagnosis on 60 other seeds: 6.47 food, disagreement 0.218, 0.302 for snakes longer than 105 cells.
+E26 against E24 at the same point: validation accuracy after cloning 0.953 vs 0.928 (turn rows 0.876 vs 0.832), food in DAgger round 1 3.05 vs 2.38, disagreement 0.212 vs 0.248. Only 5 held-out episodes, so the food score is a hint.
 
 E14: validation accuracy 0.931, on turn rows 0.844. E16: the policy disagrees with the expert on about 19% of the frames it visits itself.
 Label test: a player that follows the label 93% of the time and presses randomly otherwise scores 1.3 food per 30 s, against 9.3 at 100% (6 episodes).
@@ -90,6 +92,17 @@ Deaths: body 25 (mean length 129), wall 17 (mean length 107), boundary 1. The po
 
 50 episodes per protocol. E16 on the same episodes: 26 of 100 reach the time limit.
 
+## Do we need action repeat, and do we need imitation?
+
+Ego-centered policy, RBF, shaped reward, 3M decisions, seed 0. Food default / random start, 50 episodes each.
+
+| | PPO from scratch | Cloning + DAgger, then PPO |
+|---|---|---|
+| 60 Hz (repeat 1) | E22: 0.00 / 0.02 | E25: 6.26 / 6.08 |
+| Action repeat 4 | E27: running, `ppo_ego_rbf_scratch_repeat4_seed0` | E28: running, `ppo_ego_rbf_repeat4_seed0` |
+
+E27 and E28 use gamma 0.997^4 per decision, so the horizon in game time is the same as at 60 Hz. E28 starts from the policy of E24. Started 2026-12-02, log in `repeat_run.log`.
+
 ## Design choices and the experiments behind them
 
 | Choice | Evidence | Caveat |
@@ -110,9 +123,9 @@ Deaths: body 25 (mean length 129), wall 17 (mean length 107), boundary 1. The po
 
 ## To run
 
-- [ ] Symmetry augmentation in cloning (`clone.py --symmetry`), compared with E24
-- [ ] Action repeat of 4: PPO from scratch with the ego-centered policy (`finetune_ppo.py --scratch --repeat 4`), compared with E22
-- [ ] Same with the shaping term scaled by 4 (`--shaping 4`)
+- [ ] Symmetry augmentation: full run with 8 DAgger rounds (`clone.py --symmetry --dagger 8`), then PPO, compared with E24 and E25. Short check E26 was positive
+- [ ] E27 and E28: read the results and fill the table above
+- [ ] If E27 eats nothing: action repeat 4 with the shaping term scaled by 4 (`--shaping 4`)
 - [ ] Expert reference with `evaluate()` on the 50 held-out seeds, saved to `results/`
 - [ ] Perception network: label metrics on the test split (head position, direction, speed, acceleration, collision risk)
 - [ ] RBF + perception pretraining, then PPO
