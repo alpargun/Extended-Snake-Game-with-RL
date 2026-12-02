@@ -11,7 +11,7 @@ from visual_env import VisualSnake
 EVAL_SEEDS = range(10000, 10050)  # never used for training or data collection
 PROTOCOLS = {"default": 0.0, "random": 1.0}  # p_random of VisualSnake
 MAX_STEPS = 3600  # 60 s of game time
-REPEAT = 1  # env steps per decision (1 = the agent acts at 60 Hz)
+REPEAT = 1  # default env steps per decision (1 = the agent acts at 60 Hz)
 RESULTS = Path(__file__).with_name("results")
 
 
@@ -23,11 +23,11 @@ class RandomPolicy:
         return int(self.rng.integers(5))
 
 
-def evaluate(policy, name, seeds=EVAL_SEEDS, max_steps=MAX_STEPS):
+def evaluate(policy, name, seeds=EVAL_SEEDS, max_steps=MAX_STEPS, repeat=REPEAT):
     """Runs every seed under both start protocols. The policy only sees frames."""
     rows = []
     for protocol, p_random in PROTOCOLS.items():
-        env = VisualSnake(gym.make("Snake-v0", max_steps=max_steps), p_random=p_random, repeat=REPEAT)
+        env = VisualSnake(gym.make("Snake-v0", max_steps=max_steps), p_random=p_random, repeat=repeat)
         for seed in seeds:
             frame, info = env.reset(seed=seed)
             policy.reset(seed)
