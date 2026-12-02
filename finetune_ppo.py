@@ -1,4 +1,4 @@
-"""PPO fine-tuning of the cloned ego-centered policy with Stable-Baselines3, on the env reward."""
+"""PPO for the ego-centered policy with Stable-Baselines3: fine-tuning of the cloned policy, or from scratch."""
 import argparse
 import json
 import time
@@ -12,12 +12,15 @@ from stable_baselines3.common.torch_layers import BaseFeaturesExtractor
 
 from ego_policy import EgoPolicy
 from evaluate import MAX_STEPS, REPEAT, evaluate
-from train_ppo import N_ENVS, P_RANDOM, RUNS, FoodLogger
+from train_ppo import P_RANDOM, RUNS, FoodLogger
 from visual_env import PALETTE, VisualSnake
 
-WARMUP = 100_000  # steps in which only the critic learns, the cloned actor stays fixed
-PPO_KWARGS = dict(n_steps=512, batch_size=256, n_epochs=4, learning_rate=3e-5,
+N_ENVS = 16
+WARMUP = 200_000  # steps in which only the critic learns, the cloned actor stays fixed
+# 16k samples per update: food comes about once per 700 steps, so small batches see too few rewards
+PPO_KWARGS = dict(n_steps=1024, batch_size=512, n_epochs=4, learning_rate=1e-5,
                   gamma=0.997, gae_lambda=0.95, clip_range=0.1, ent_coef=0.0)
+SCRATCH_KWARGS = dict(PPO_KWARGS, learning_rate=2.5e-4, clip_range=0.2, ent_coef=0.01)  # usual PPO settings
 
 
 class EgoExtractor(BaseFeaturesExtractor):
@@ -35,14 +38,18 @@ class EgoExtractor(BaseFeaturesExtractor):
 
 
 class ActorWarmup(BaseCallback):
-    """Keeps the cloned actor fixed until the critic has seen WARMUP steps."""
+    """Keeps the cloned actor fixed until the critic has seen the warm-up steps."""
+
+    def __init__(self, warmup):
+        super().__init__()
+        self.warmup = warmup
 
     def _on_step(self):
         return True
 
     def _on_rollout_start(self):
         policy = self.model.policy
-        train_actor = self.num_timesteps >= WARMUP
+        train_actor = self.num_timesteps >= self.warmup
         for module in (policy.pi_features_extractor, policy.action_net):
             for parameter in module.parameters():
                 parameter.requires_grad_(train_actor)
@@ -61,34 +68,40 @@ class PPOAgent:
 
 
 def make_env():
-    return VisualSnake(gym.make("Snake-v0", max_steps=MAX_STEPS), p_random=P_RANDOM, repeat=REPEAT)
+    # shaped reward in training, evaluate() uses the reward of the env
+    return VisualSnake(gym.make("Snake-v0", max_steps=MAX_STEPS), p_random=P_RANDOM, repeat=REPEAT,
+                       shaping_gamma=PPO_KWARGS["gamma"])
 
 
-def train(use_rbf, seed, steps, device):
+def train(use_rbf, scratch, seed, steps, device):
     kind = "rbf" if use_rbf else "raw"
-    name = f"ppo_ego_{kind}_seed{seed}"
+    name = f"ppo_ego_{kind}{'_scratch' if scratch else ''}_seed{seed}"
+    kwargs, warmup = (SCRATCH_KWARGS, 0) if scratch else (PPO_KWARGS, WARMUP)
     run = RUNS / name
     env = make_vec_env(make_env, n_envs=N_ENVS, monitor_dir=str(run),
                        monitor_kwargs=dict(info_keywords=("score", "collision", "steps")))
     policy_kwargs = dict(features_extractor_class=EgoExtractor, features_extractor_kwargs=dict(use_rbf=use_rbf),
                          net_arch=[], share_features_extractor=False, normalize_images=False)
     model = PPO("CnnPolicy", env, seed=1000 * seed, device=device, verbose=1, tensorboard_log=str(RUNS / "tb"),
-                policy_kwargs=policy_kwargs, **PPO_KWARGS)
+                policy_kwargs=policy_kwargs, **kwargs)
 
-    # actor and critic both start from the cloned network, the value output starts untrained
-    cloned = torch.load(RUNS / f"clone_{kind}" / "policy.pt", map_location="cpu")
-    model.policy.pi_features_extractor.net.load_state_dict(cloned)
-    model.policy.vf_features_extractor.net.load_state_dict(cloned)
-    model.policy.action_net.load_state_dict({"weight": cloned["actor.weight"], "bias": cloned["actor.bias"]})
+    if not scratch:
+        # actor and critic both start from the cloned network, the value output starts untrained
+        cloned = torch.load(RUNS / f"clone_{kind}" / "policy.pt", map_location="cpu")
+        model.policy.pi_features_extractor.net.load_state_dict(cloned)
+        model.policy.vf_features_extractor.net.load_state_dict(cloned)
+        model.policy.action_net.load_state_dict({"weight": cloned["actor.weight"], "bias": cloned["actor.bias"]})
 
     start = time.time()
     checkpoints = CheckpointCallback(1_000_000 // N_ENVS, str(run), name_prefix="model")
-    model.learn(steps, callback=[checkpoints, FoodLogger(), ActorWarmup()], tb_log_name=name)
+    model.learn(steps, callback=[checkpoints, FoodLogger(), ActorWarmup(warmup)], tb_log_name=name)
     minutes = (time.time() - start) / 60
     model.save(run / "model")
-    config = dict(method=f"ego-centered policy ({kind}), cloned with DAgger, then PPO", seed=seed, steps=steps,
+    start_from = "random weights" if scratch else "the policy cloned with DAgger"
+    config = dict(method=f"PPO on the ego-centered policy ({kind}), starting from {start_from}", seed=seed, steps=steps,
                   train_minutes=minutes, device=str(model.device), n_envs=N_ENVS, p_random=P_RANDOM,
-                  max_steps=MAX_STEPS, repeat=REPEAT, warmup=WARMUP, reward="env reward", **PPO_KWARGS)
+                  max_steps=MAX_STEPS, repeat=REPEAT, warmup=warmup, **kwargs,
+                  reward="env reward + gamma * phi(s') - phi(s), phi = 1 - manhattan(head, food) / 160")
     (run / "config.json").write_text(json.dumps(config, indent=2))
     print(f"trained {name} in {minutes:.1f} min", flush=True)
     evaluate(PPOAgent(model), name)
@@ -97,8 +110,9 @@ def train(use_rbf, seed, steps, device):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--raw", action="store_true", help="feed normalized RGB instead of RBF features")
+    parser.add_argument("--scratch", action="store_true", help="start from random weights instead of the cloned policy")
     parser.add_argument("--seed", type=int, default=0)
-    parser.add_argument("--steps", type=int, default=1_000_000)
+    parser.add_argument("--steps", type=int, default=3_000_000)
     parser.add_argument("--device", default="mps")
     args = parser.parse_args()
-    train(not args.raw, args.seed, args.steps, args.device)
+    train(not args.raw, args.scratch, args.seed, args.steps, args.device)
