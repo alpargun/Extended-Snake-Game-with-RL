@@ -56,6 +56,11 @@ Expert reference: holding the expert's direction scores 17.8 food per 60 s on 12
 | E15 | Ego-centered frame, RBF | Hold direction | Cloning + 3 DAgger rounds | 20 | 3.70 ± 3.15 / 3.35 ± 3.00 | 31.8 s / 31.1 s | Overwritten, numbers from the run |
 | E16 | Ego-centered frame, RBF | Hold direction, ties by visible motion | Cloning + 6 DAgger rounds | 50 | 5.02 ± 3.07 / 4.48 ± 2.76 | 35.7 s / 38.2 s | `runs_v1/clone_rbf_dagger6` |
 | E17 | Ego-centered frame, raw RGB | Same as E16 | Cloning + 6 DAgger rounds | 20 | 3.65 ± 2.61 / 2.95 ± 2.60 | 27.6 s / 23.2 s | `runs_v1/clone_raw_dagger6` |
+| E23 | Ego-centered frame, RBF, far view at full detail (strided convolutions, no pooling) | Same as E16 | Cloning, stopped in DAgger round 1 | 100 (training seeds) | 0.14 | | `runs_v1/clone_rbf_full_far_view` |
+| E24 | Ego-centered frame, RBF (network of E16) | Same as E16 | Cloning + 8 DAgger rounds of 100 full 60 s episodes, one frame per cell move | 20 | 5.85 ± 2.67 / 5.00 ± 3.94 | 43.7 s / 38.1 s | `runs_v1/clone_rbf_dagger8` |
+
+E23: training loss 0.07, validation accuracy fell from 0.73 to 0.64 (turn rows 0.32). The network memorized the training mazes. E14 reaches 0.93 with the pooled far view.
+E24: 357k frames in total. The disagreement with the expert on the policy's own frames stayed between 0.21 and 0.25 in all 8 rounds while food per round rose from 2.4 to 5.6. Diagnosis on 60 other seeds: 6.47 food, disagreement 0.218, 0.302 for snakes longer than 105 cells.
 
 E14: validation accuracy 0.931, on turn rows 0.844. E16: the policy disagrees with the expert on about 19% of the frames it visits itself.
 Label test: a player that follows the label 93% of the time and presses randomly otherwise scores 1.3 food per 30 s, against 9.3 at 100% (6 episodes).
@@ -81,6 +86,7 @@ Deaths: body 25 (mean length 129), wall 17 (mean length 107), boundary 1. The po
 | E18 | E16 | Env reward | 8 envs x 512 steps, lr 3e-5, 1M steps | 3.88 ± 2.91 / 3.42 ± 2.03 | 41.6 s / 39.8 s | 30 of 100 | `runs_v1/ppo_ego_rbf_seed0_env_reward` |
 | E19 | E16 | Shaped | 16 envs x 1024 steps, lr 1e-5, 3M steps | 5.58 ± 2.90 / 4.76 ± 2.87 | 43.8 s / 43.2 s | 44 of 100 | `runs_v1/ppo_ego_rbf_seed0_shaped` |
 | E20 | E17 (raw RGB) | Shaped | Same as E19 | 4.48 ± 2.77 / 4.22 ± 2.49 | 37.0 s / 32.8 s | 19 of 100 | `runs_v1/ppo_ego_raw_seed0_shaped` |
+| E25 | E24 | Shaped | Same as E19 | 6.26 ± 3.53 / 6.08 ± 3.87 | 39.6 s / 42.5 s | 30 of 100 | `runs_v1/ppo_ego_rbf_seed0_dagger8` |
 
 50 episodes per protocol. E16 on the same episodes: 26 of 100 reach the time limit.
 
@@ -104,6 +110,7 @@ Deaths: body 25 (mean length 129), wall 17 (mean length 107), boundary 1. The po
 
 ## To run
 
+- [ ] Symmetry augmentation in cloning (`clone.py --symmetry`), compared with E24
 - [ ] Action repeat of 4: PPO from scratch, to test whether the 60 Hz action rate explains E04
 - [ ] Expert reference with `evaluate()` on the 50 held-out seeds, saved to `results/`
 - [ ] Perception network: label metrics on the test split (head position, direction, speed, acceleration, collision risk)
