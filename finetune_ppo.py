@@ -67,18 +67,21 @@ class PPOAgent:
         return int(action)
 
 
-def make_env():
+def make_env(repeat, gamma, shaping):
     # shaped reward in training, evaluate() uses the reward of the env
-    return VisualSnake(gym.make("Snake-v0", max_steps=MAX_STEPS), p_random=P_RANDOM, repeat=REPEAT,
-                       shaping_gamma=PPO_KWARGS["gamma"])
+    return VisualSnake(gym.make("Snake-v0", max_steps=MAX_STEPS), p_random=P_RANDOM, repeat=repeat,
+                       shaping_gamma=gamma, shaping_scale=shaping)
 
 
-def train(use_rbf, scratch, seed, steps, device):
+def train(use_rbf, scratch, seed, steps, device, repeat, shaping):
     kind = "rbf" if use_rbf else "raw"
-    name = f"ppo_ego_{kind}{'_scratch' if scratch else ''}_seed{seed}"
+    name = f"ppo_ego_{kind}{'_scratch' if scratch else ''}"
+    name += f"{f'_repeat{repeat}' if repeat > 1 else ''}{f'_shaping{shaping:g}' if shaping != 1 else ''}_seed{seed}"
     kwargs, warmup = (SCRATCH_KWARGS, 0) if scratch else (PPO_KWARGS, WARMUP)
+    kwargs = dict(kwargs, gamma=kwargs["gamma"] ** repeat)  # same horizon in game time
     run = RUNS / name
     env = make_vec_env(make_env, n_envs=N_ENVS, monitor_dir=str(run),
+                       env_kwargs=dict(repeat=repeat, gamma=kwargs["gamma"], shaping=shaping),
                        monitor_kwargs=dict(info_keywords=("score", "collision", "steps")))
     policy_kwargs = dict(features_extractor_class=EgoExtractor, features_extractor_kwargs=dict(use_rbf=use_rbf),
                          net_arch=[], share_features_extractor=False, normalize_images=False)
@@ -100,11 +103,11 @@ def train(use_rbf, scratch, seed, steps, device):
     start_from = "random weights" if scratch else "the policy cloned with DAgger"
     config = dict(method=f"PPO on the ego-centered policy ({kind}), starting from {start_from}", seed=seed, steps=steps,
                   train_minutes=minutes, device=str(model.device), n_envs=N_ENVS, p_random=P_RANDOM,
-                  max_steps=MAX_STEPS, repeat=REPEAT, warmup=warmup, **kwargs,
-                  reward="env reward + gamma * phi(s') - phi(s), phi = 1 - manhattan(head, food) / 160")
+                  max_steps=MAX_STEPS, repeat=repeat, warmup=warmup, **kwargs,
+                  reward=f"env reward + {shaping:g} * (gamma * phi(s') - phi(s)), phi = 1 - manhattan(head, food) / 160")
     (run / "config.json").write_text(json.dumps(config, indent=2))
     print(f"trained {name} in {minutes:.1f} min", flush=True)
-    evaluate(PPOAgent(model), name)
+    evaluate(PPOAgent(model), name, repeat=repeat)
 
 
 if __name__ == "__main__":
@@ -114,5 +117,7 @@ if __name__ == "__main__":
     parser.add_argument("--seed", type=int, default=0)
     parser.add_argument("--steps", type=int, default=3_000_000)
     parser.add_argument("--device", default="mps")
+    parser.add_argument("--repeat", type=int, default=REPEAT, help="env steps per decision")
+    parser.add_argument("--shaping", type=float, default=1.0, help="scale of the shaping term")
     args = parser.parse_args()
-    train(not args.raw, args.scratch, args.seed, args.steps, args.device)
+    train(not args.raw, args.scratch, args.seed, args.steps, args.device, args.repeat, args.shaping)
