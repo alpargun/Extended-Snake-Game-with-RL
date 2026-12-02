@@ -18,6 +18,9 @@ from visual_env import PALETTE, VisualSnake
 
 BATCH = 256
 DAGGER_EPISODES = 100  # per round, played in parallel
+# what mirroring or transposing the frame does to the action ids (none, up, down, left, right)
+MIRRORS = ((1, [0, 2, 1, 3, 4]), (2, [0, 1, 2, 4, 3]))
+TRANSPOSE = [0, 3, 4, 1, 2]
 
 
 def load(split):
@@ -32,6 +35,16 @@ def load(split):
     keep = ~d["terminal"] & moved
     turn = d["target"] != d["direction"] + 1
     return torch.tensor(d["frame"][keep]), torch.tensor(d["target"][keep]), torch.tensor(turn[keep])
+
+
+def symmetric(frames, target):
+    """A random one of the 8 mirror images and rotations of the board, labels turned with it."""
+    for axis, relabel in MIRRORS:
+        if torch.rand(()) < 0.5:
+            frames, target = frames.flip(axis), torch.tensor(relabel)[target.long()]
+    if torch.rand(()) < 0.5:
+        frames, target = frames.transpose(1, 2), torch.tensor(TRANSPOSE)[target.long()]
+    return frames, target
 
 
 def to_index(frame):
@@ -86,9 +99,9 @@ def play_and_label(policy, seeds, device):
     return torch.tensor(np.array(frames)), torch.tensor(targets), food / len(envs), wrong / steps
 
 
-def train(use_rbf, steps, dagger, episodes, device, seed):
+def train(use_rbf, steps, dagger, episodes, device, seed, symmetry):
     torch.manual_seed(seed)
-    name = f"clone_{'rbf' if use_rbf else 'raw'}"
+    name = f"clone_{'rbf' if use_rbf else 'raw'}{'_sym' if symmetry else ''}"
     run = RUNS / name
     run.mkdir(parents=True, exist_ok=True)
     log = open(run / "log.txt", "w")
@@ -108,8 +121,9 @@ def train(use_rbf, steps, dagger, episodes, device, seed):
     def fit(steps):
         for step in range(1, steps + 1):
             index = torch.randint(len(frames), (BATCH,))
-            logits, _ = policy(frames[index].to(device))
-            loss = F.cross_entropy(logits, target[index].to(device))
+            batch, labels = symmetric(frames[index], target[index]) if symmetry else (frames[index], target[index])
+            logits, _ = policy(batch.to(device))
+            loss = F.cross_entropy(logits, labels.to(device))
             optimizer.zero_grad()
             loss.backward()
             optimizer.step()
@@ -147,5 +161,6 @@ if __name__ == "__main__":
     parser.add_argument("--episodes", type=int, default=20, help="held-out episodes per start protocol")
     parser.add_argument("--device", default="mps")
     parser.add_argument("--seed", type=int, default=0)
+    parser.add_argument("--symmetry", action="store_true", help="train on random mirror images and rotations")
     args = parser.parse_args()
-    train(not args.raw, args.steps, args.dagger, args.episodes, args.device, args.seed)
+    train(not args.raw, args.steps, args.dagger, args.episodes, args.device, args.seed, args.symmetry)
