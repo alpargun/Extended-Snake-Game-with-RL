@@ -1,14 +1,12 @@
 """Egocentric policy: the frame is re-centered on the head before the network sees it."""
 import torch
-import torch.nn.functional as F
 from torch import nn
 
 from rbf import RBF
 from visual_env import PALETTE
 
-LOCAL = 15  # local view: 31x31 cells around the head at full detail
+LOCAL = 15  # local view: 31x31 cells around the head
 FAR = 80    # far view: 160x160 cells, so the whole board is always inside
-POOL = 8    # the far view is max-pooled to 20x20
 
 
 def ego_views(frames):
@@ -43,8 +41,10 @@ class EgoPolicy(nn.Module):
             nn.Conv2d(32, 64, 3, stride=2, padding=1), nn.ReLU(),  # 8x8
             nn.Flatten())
         self.far = nn.Sequential(
-            nn.Conv2d(channels, 32, 3, padding=1), nn.ReLU(),
-            nn.Conv2d(32, 64, 3, stride=2, padding=1), nn.ReLU(),  # 10x10
+            nn.Conv2d(channels, 32, 3, stride=2, padding=1), nn.ReLU(),  # 80x80
+            nn.Conv2d(32, 64, 3, stride=2, padding=1), nn.ReLU(),        # 40x40
+            nn.Conv2d(64, 64, 3, stride=2, padding=1), nn.ReLU(),        # 20x20
+            nn.Conv2d(64, 64, 3, stride=2, padding=1), nn.ReLU(),        # 10x10
             nn.Flatten())
         self.trunk = nn.Sequential(nn.Linear(64 * 8 * 8 + 64 * 10 * 10, 256), nn.ReLU())
         self.actor = nn.Linear(256, 5)
@@ -55,7 +55,7 @@ class EgoPolicy(nn.Module):
         colors = self.palette if self.rbf is None else self.rbf(self.palette)
         local, far = ego_views(frames)
         local = colors[local.long()].permute(0, 3, 1, 2)
-        far = F.max_pool2d(colors[far.long()].permute(0, 3, 1, 2), POOL)
+        far = colors[far.long()].permute(0, 3, 1, 2)
         return self.trunk(torch.cat([self.local(local), self.far(far)], 1))
 
     def forward(self, frames):
