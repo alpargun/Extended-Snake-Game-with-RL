@@ -4,7 +4,6 @@ With --dagger N the cloned policy then plays N rounds itself. The expert labels 
 it visits, and training continues on the growing dataset (DAgger, Ross et al. 2011).
 """
 import argparse
-import copy
 
 import gymnasium as gym
 import numpy as np
@@ -13,13 +12,12 @@ import torch.nn.functional as F
 
 from collect_data import DATA, Teacher
 from ego_policy import EgoPolicy
-from evaluate import EVAL_SEEDS, REPEAT, evaluate
+from evaluate import EVAL_SEEDS, MAX_STEPS, REPEAT, evaluate
 from train_ppo import RUNS
 from visual_env import PALETTE, VisualSnake
 
 BATCH = 256
-DAGGER_EPISODES = 100  # per round
-DAGGER_STEPS = 1800    # env steps per episode, 30 s of game time
+DAGGER_EPISODES = 100  # per round, played in parallel
 
 
 def load(split):
@@ -29,7 +27,9 @@ def load(split):
     in the current direction, so this plays like the expert and needs no memory.
     """
     d = np.load(DATA / f"{split}.npz")
-    keep = ~d["terminal"]
+    # one row per cell move: the steps in between show the same frame and carry the same label
+    moved = np.r_[True, (d["head"][1:] != d["head"][:-1]).any(1)] | d["first"]
+    keep = ~d["terminal"] & moved
     turn = d["target"] != d["direction"] + 1
     return torch.tensor(d["frame"][keep]), torch.tensor(d["target"][keep]), torch.tensor(turn[keep])
 
@@ -53,24 +53,37 @@ class Agent:
         return int(self.policy(torch.tensor(to_index(frame))[None])[0].argmax(1))
 
 
-def play_and_label(policy, seeds):
-    """The policy plays, and the expert says which direction it would take in every visited frame."""
-    env = VisualSnake(gym.make("Snake-v0", max_steps=DAGGER_STEPS), p_random=0.5, repeat=REPEAT)
-    agent = Agent(copy.deepcopy(policy).cpu().eval())
-    frames, targets, food, wrong = [], [], 0, 0
-    for seed in seeds:
-        frame, info = env.reset(seed=seed)
-        teacher, done = Teacher(), False
-        while not done:
-            frames.append(to_index(frame))
-            targets.append(teacher.act(env.unwrapped.game))
-            action = agent.act(frame)
-            wrong += action != targets[-1]
-            frame, _, terminated, truncated, info = env.step(action)
-            done = terminated or truncated
-        food += info["score"]
-    env.close()
-    return torch.tensor(np.array(frames)), torch.tensor(targets), food / len(seeds), wrong / len(frames)
+@torch.no_grad()
+def play_and_label(policy, seeds, device):
+    """The policy plays full episodes, and the expert labels the frames it visits.
+
+    All episodes run side by side with one batched forward pass per step. A frame is
+    stored once per cell move, the steps in between show the same picture.
+    """
+    envs = [VisualSnake(gym.make("Snake-v0", max_steps=MAX_STEPS), p_random=0.5, repeat=REPEAT) for _ in seeds]
+    current = [to_index(env.reset(seed=seed)[0]) for env, seed in zip(envs, seeds)]
+    teachers, seen = [Teacher() for _ in seeds], [None] * len(envs)
+    running = list(range(len(envs)))
+    frames, targets, food, wrong, steps = [], [], 0, 0, 0
+    policy.eval()
+    while running:
+        logits, _ = policy(torch.tensor(np.stack([current[i] for i in running])).to(device))
+        for i, action in zip(list(running), logits.argmax(1).tolist()):
+            game = envs[i].unwrapped.game
+            target = teachers[i].act(game)
+            if (game.snake[0], game.food) != seen[i]:
+                seen[i] = (game.snake[0], game.food)
+                frames.append(current[i])
+                targets.append(target)
+            wrong += action != target
+            steps += 1
+            frame, _, terminated, truncated, info = envs[i].step(action)
+            current[i] = to_index(frame)
+            if terminated or truncated:
+                food += info["score"]
+                running.remove(i)
+    policy.train()
+    return torch.tensor(np.array(frames)), torch.tensor(targets), food / len(envs), wrong / steps
 
 
 def train(use_rbf, steps, dagger, episodes, device, seed):
@@ -116,10 +129,10 @@ def train(use_rbf, steps, dagger, episodes, device, seed):
     fit(steps)
     for round in range(1, dagger + 1):
         seeds = range(50000 + 1000 * round, 50000 + 1000 * round + DAGGER_EPISODES)
-        new_frames, new_target, food, wrong = play_and_label(policy, seeds)
+        new_frames, new_target, food, wrong = play_and_label(policy, seeds, device)
         frames, target = torch.cat([frames, new_frames]), torch.cat([target, new_target])
         say(f"dagger round {round}: the policy ate {food:.2f} per episode, {len(new_frames)} new frames, "
-            f"disagreed with the expert on {wrong:.3f} of them, {len(frames)} frames in total")
+            f"disagreed with the expert on {wrong:.3f} of its steps, {len(frames)} frames in total")
         fit(steps // 2)
     torch.save(policy.state_dict(), run / "policy.pt")
     log.close()
