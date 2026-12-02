@@ -24,7 +24,7 @@ Collision-risk labels in D2 train: wall 343, body 206, boundary 489 of 405,395.
 | E03 | E02 with potential-based shaping | 1M steps | 15 food in 2,890 training episodes. Held-out food 0.00 / 0.02, survival 4.6 s / 3.9 s | `runs_60hz_shaped/ppo_raw_seed0` |
 | E04 | E03 with a larger budget | Stopped at 21.5M of 30M steps | 203 food in 30,657 training episodes, 0.005 to 0.011 per episode throughout. Episode length grew from 455 to 845 steps. No final evaluation | `runs/ppo_raw_seed0` |
 | E21 | PPO from scratch, ego-centered policy, raw RGB, shaped | 3M steps, 16 envs, lr 2.5e-4 | Food 0.00 / 0.02. Survival 58.9 s / 48.9 s. 86 of 100 episodes reach the time limit. 12 food in 4,336 training episodes | `runs/ppo_ego_raw_scratch_seed0` |
-| E22 | PPO from scratch, ego-centered policy, RBF, shaped | 3M steps | Running | `runs/ppo_ego_rbf_scratch_seed0` |
+| E22 | PPO from scratch, ego-centered policy, RBF, shaped | 3M steps, same settings as E21 | Food 0.00 / 0.02. Survival 45.9 s / 28.4 s. 42 of 100 episodes reach the time limit. 32 food in 4,526 training episodes | `runs/ppo_ego_rbf_scratch_seed0` |
 
 ## World models
 
@@ -88,7 +88,7 @@ Deaths: body 25 (mean length 129), wall 17 (mean length 107), boundary 1. The po
 
 | Choice | Evidence | Caveat |
 |---|---|---|
-| Imitation before PPO | E04 and E21: PPO from scratch eats almost nothing after 21.5M and 3M steps. E16: 5.0 food | |
+| Imitation before PPO | E04, E21, E22: PPO from scratch eats almost nothing after 21.5M and 3M steps. E16: 5.0 food | |
 | DAgger after cloning | E14 to E16: 2.0 to 5.0 food | Label change between E15 and E16 |
 | Hold-direction labels | Press-once labels are 70% "no input". Holding plays like the expert (17.8 food in both cases) | E11 vs E13 still both 0 food |
 | Ego-centered policy input | E13 vs E14: same labels, 0.00 vs 2.00 food | Network also differs |
@@ -104,7 +104,6 @@ Deaths: body 25 (mean length 129), wall 17 (mean length 107), boundary 1. The po
 
 ## To run
 
-- [ ] E22 finish: PPO from scratch, ego-centered policy, RBF
 - [ ] Action repeat of 4: PPO from scratch, to test whether the 60 Hz action rate explains E04
 - [ ] Expert reference with `evaluate()` on the 50 held-out seeds, saved to `results/`
 - [ ] Perception network: label metrics on the test split (head position, direction, speed, acceleration, collision risk)
