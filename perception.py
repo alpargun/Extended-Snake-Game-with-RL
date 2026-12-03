@@ -1,7 +1,8 @@
-"""Supervised perception on RBF features: the PPO encoder learns the simulator labels from stacked frames.
+"""Supervised perception on RBF features: a PPO encoder learns the simulator labels.
 
 Labels: head position, direction, speed, acceleration and the collision within 3 steps.
-The trained encoder is the starting point of train_ppo.py --pretrained.
+Default: the frame-stack encoder, the starting point of train_ppo.py --pretrained.
+With --ego: the ego-centered network on single frames, for finetune_ppo.py --perception.
 """
 import argparse
 import json
@@ -12,6 +13,7 @@ import torch.nn.functional as F
 from torch import nn
 
 from collect_data import DATA, KINDS
+from ego_policy import EgoPolicy
 from rbf import RBF
 from train_ppo import N_STACK, RUNS, Encoder
 from visual_env import PALETTE
@@ -21,13 +23,14 @@ HEADS = dict(head=2, direction=4, speed=1, accel=1, collision=len(KINDS))
 
 
 class Perception(nn.Module):
-    def __init__(self):
+    def __init__(self, ego):
         super().__init__()
-        self.encoder = Encoder(N_STACK, RBF())
+        self.ego = ego
+        self.encoder = EgoPolicy(True) if ego else Encoder(N_STACK, RBF())
         self.heads = nn.ModuleDict({name: nn.Linear(256, size) for name, size in HEADS.items()})
 
     def forward(self, x):
-        z = self.encoder(x)
+        z = self.encoder.features(x) if self.ego else self.encoder(x)
         return {name: head(z) for name, head in self.heads.items()}
 
 
@@ -39,14 +42,19 @@ def load(split):
     return d
 
 
-def batch(d, index, scale, device):
-    """Stacked frames (B, 3k, 80, 80) as the PPO encoder sees them, and the labels."""
+def batch(d, index, scale, device, ego):
+    """Stacked frames (B, 3k, 80, 80) as the PPO encoder sees them, and the labels.
+
+    With ego: the single palette-index frame (B, 80, 80) of the ego-centered network.
+    """
     frames = []
     for back in range(N_STACK - 1, -1, -1):
         rgb = PALETTE[d["frame"][np.maximum(index - back, 0)]]
         rgb[index - back < d["start"][index]] = 0  # before the episode starts: zeros, as in VecFrameStack
         frames.append(rgb)
     x = torch.tensor(np.stack(frames, 1)).permute(0, 1, 4, 2, 3).reshape(len(index), -1, 80, 80).float()
+    if ego:
+        x = torch.tensor(d["frame"][index])
     y = dict(head=torch.tensor(d["head"][index] / 80, dtype=torch.float32),
              direction=torch.tensor(d["direction"][index]).long(),
              speed=torch.tensor((d["speed"][index] - scale["speed"][0]) / scale["speed"][1], dtype=torch.float32),
@@ -56,8 +64,10 @@ def batch(d, index, scale, device):
 
 
 def loss_fn(out, y, collision_weights):
-    return (F.mse_loss(out["head"], y["head"]) + F.cross_entropy(out["direction"], y["direction"])
-            + F.mse_loss(out["speed"][:, 0], y["speed"]) + F.mse_loss(out["accel"][:, 0], y["accel"])
+    # head targets are in [0, 1], so their error is scaled up to the size of the other terms.
+    # smooth L1 for speed and acceleration: braking gives rare values far from the mean
+    return (10 * F.mse_loss(out["head"], y["head"]) + F.cross_entropy(out["direction"], y["direction"])
+            + F.smooth_l1_loss(out["speed"][:, 0], y["speed"]) + F.smooth_l1_loss(out["accel"][:, 0], y["accel"])
             + F.cross_entropy(out["collision"], y["collision"], weight=collision_weights))
 
 
@@ -68,7 +78,7 @@ def metrics(model, d, scale, device, batches=100):
     rows = d["rows"][np.linspace(0, len(d["rows"]) - 1, batches * BATCH).astype(int)]
     out = {name: [] for name in HEADS}
     for start in range(0, len(rows), BATCH):
-        prediction = model(batch(d, rows[start:start + BATCH], scale, device)[0])
+        prediction = model(batch(d, rows[start:start + BATCH], scale, device, model.ego)[0])
         for name in HEADS:
             out[name].append(prediction[name].cpu().numpy())
     model.train()
@@ -88,10 +98,10 @@ def metrics(model, d, scale, device, batches=100):
     return result
 
 
-def train(steps, device, seed):
+def train(steps, device, seed, ego):
     torch.manual_seed(seed)
     rng = np.random.default_rng(seed)
-    run = RUNS / "perception_rbf"
+    run = RUNS / ("perception_ego_rbf" if ego else "perception_rbf")
     run.mkdir(parents=True, exist_ok=True)
     log = open(run / "log.txt", "w")
 
@@ -108,10 +118,10 @@ def train(steps, device, seed):
     weights = torch.tensor(np.minimum(len(rows) / (len(KINDS) * np.maximum(counts, 1)), 50), dtype=torch.float32)
     say(f"{len(rows)} training rows, collision labels {dict(zip(map(str, KINDS), counts.tolist()))}")
 
-    model = Perception().to(device)
+    model = Perception(ego).to(device)
     optimizer = torch.optim.Adam(model.parameters(), lr=3e-4)
     for step in range(1, steps + 1):
-        x, y = batch(data, rng.choice(rows, BATCH), scale, device)
+        x, y = batch(data, rng.choice(rows, BATCH), scale, device, ego)
         loss = loss_fn(model(x), y, weights.to(device))
         optimizer.zero_grad()
         loss.backward()
@@ -134,5 +144,6 @@ if __name__ == "__main__":
     parser.add_argument("--steps", type=int, default=5000)
     parser.add_argument("--device", default="mps")
     parser.add_argument("--seed", type=int, default=0)
+    parser.add_argument("--ego", action="store_true", help="train the ego-centered network on single frames")
     args = parser.parse_args()
-    train(args.steps, args.device, args.seed)
+    train(args.steps, args.device, args.seed, args.ego)
