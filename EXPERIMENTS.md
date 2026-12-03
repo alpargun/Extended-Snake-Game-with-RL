@@ -99,15 +99,36 @@ Ego-centered policy, RBF, shaped reward, 3M decisions, seed 0. Food default / ra
 | | PPO from scratch | Cloning + DAgger, then PPO |
 |---|---|---|
 | 60 Hz (repeat 1) | E22: 0.00 / 0.02 | E25: 6.26 / 6.08 |
-| Action repeat 4 | E27: running, `ppo_ego_rbf_scratch_repeat4_seed0` | E28: running, `ppo_ego_rbf_repeat4_seed0` |
+| Action repeat 4 | E27: 0.04 / 0.06 | E28: 4.90 / 4.62 |
 
-E27 and E28 use gamma 0.997^4 per decision, so the horizon in game time is the same as at 60 Hz. E28 starts from the policy of E24. Started 2026-12-02, log in `repeat_run.log`.
+E27 and E28 use gamma 0.997^4 per decision, so the horizon in game time is the same as at 60 Hz. E28 starts from the policy of E24.
+
+| ID | Survival | Time limit reached | Deaths (body / wall / boundary) | Files |
+|---|---|---|---|---|
+| E22 | 45.9 s / 28.4 s | 42 of 100 | | `runs/ppo_ego_rbf_scratch_seed0` |
+| E25 | 39.6 s / 42.5 s | 30 of 100 | 41 / 20 / 9 | `runs_v1/ppo_ego_rbf_seed0_dagger8` |
+| E27 | 60.0 s / 56.0 s | 94 of 100 | 4 / 1 / 1 | `runs_v1/ppo_ego_rbf_scratch_repeat4_seed0` |
+| E28 | 33.4 s / 30.2 s | 19 of 100 | 32 / 40 / 9 | `runs_v1/ppo_ego_rbf_repeat4_seed0` |
+
+Action repeat: no gain in either column. From scratch the agent survives longer and still does not eat (training food stayed below 0.11 for all 3M decisions). After imitation it eats less and hits walls twice as often as at 60 Hz.
+Imitation: needed with these settings, 0.02 to 0.06 food from scratch against 4.6 to 6.3 after cloning.
+
+Stronger shaping from scratch at 60 Hz (same settings as E22, shaping term scaled):
+
+| ID | Shaping scale | Food | Survival | Deaths (body / wall / boundary) | Time limit reached | Files |
+|---|---|---|---|---|---|---|
+| E22 | 1 | 0.00 / 0.02 | 45.9 s / 28.4 s | | 42 of 100 | `runs/ppo_ego_rbf_scratch_seed0` |
+| E29 | 4 | 0.00 / 0.02 | 23.0 s / 10.7 s | 0 / 18 / 70 | 12 of 100 | `runs_v1/ppo_ego_rbf_scratch_shaping4_seed0` |
+| E30 | 16 | 0.04 / 0.00 | 23.4 s / 9.0 s | 0 / 4 / 86 | 10 of 100 | `runs_v1/ppo_ego_rbf_scratch_shaping16_seed0` |
+
+A stronger shaping term does not make PPO eat. Training food stayed at or below 0.02 in both runs. The agents survive for a shorter time and most episodes end at the board edge. Log: `runs_v1/shaping_run.log`.
+Log of both runs: `runs_v1/repeat_run.log`.
 
 ## Design choices and the experiments behind them
 
 | Choice | Evidence | Caveat |
 |---|---|---|
-| Imitation before PPO | E04, E21, E22: PPO from scratch eats almost nothing after 21.5M and 3M steps. E16: 5.0 food | |
+| Imitation before PPO | E04, E21, E22, E27: PPO from scratch eats almost nothing after 21.5M and 3M steps, at 60 Hz and with action repeat 4. E16: 5.0 food | E29, E30: shaping scaled by 4 and 16 does not help. One seed |
 | DAgger after cloning | E14 to E16: 2.0 to 5.0 food | Label change between E15 and E16 |
 | Hold-direction labels | Press-once labels are 70% "no input". Holding plays like the expert (17.8 food in both cases) | E11 vs E13 still both 0 food |
 | Ego-centered policy input | E13 vs E14: same labels, 0.00 vs 2.00 food | Network also differs |
@@ -117,18 +138,17 @@ E27 and E28 use gamma 0.997^4 per decision, so the horizon in game time is the s
 | RBF vs raw RGB | E19 vs E20 and E16 vs E17: RBF ahead on food and survival | One seed. E17 has 20 episodes |
 | Larger batches, shaped reward, lower lr for PPO | E18 vs E19: 3.88 vs 5.58 food | Three changes at once |
 | Pixel loss weights | Without them the loss stayed at the all-background value for 300 steps. With them it left that value at step 900 | Not run to the same length without weights |
-| Full-detail far view and longer DAgger episodes (next) | Diagnosis: errors and deaths concentrate at snake length over 65 | Not yet run |
-| Staying at 60 Hz | Both options allowed by the instructor | Action repeat not tested yet |
+| Pooled far view | E23 vs E14: the full-detail far view memorizes the training mazes, validation accuracy 0.64 vs 0.93 | |
+| Longer DAgger episodes | E16 vs E24: 5.02 / 4.48 to 5.85 / 5.00 food | 6 vs 8 rounds, E24 has 20 episodes |
+| Staying at 60 Hz | E22 vs E27 and E25 vs E28: action repeat 4 gives no gain from scratch (0.02 vs 0.06 food) and costs food after imitation (6.1 to 6.3 vs 4.6 to 4.9) | One seed |
 | SIGReg instead of VICReg | Not compared. VICReg only ran a 300-step smoke test | |
 
 ## To run
 
 - [ ] Symmetry augmentation: full run with 8 DAgger rounds (`clone.py --symmetry --dagger 8`), then PPO, compared with E24 and E25. Short check E26 was positive
-- [ ] E27 and E28: read the results and fill the table above
-- [ ] If E27 eats nothing: action repeat 4 with the shaping term scaled by 4 (`--shaping 4`)
 - [ ] Expert reference with `evaluate()` on the 50 held-out seeds, saved to `results/`
-- [ ] Perception network: label metrics on the test split (head position, direction, speed, acceleration, collision risk)
-- [ ] RBF + perception pretraining, then PPO
+- [ ] Perception network (`perception.py`): label metrics on the test split
+- [ ] Frame-stack PPO on RBF features, 3M steps, without and with the perception encoder (`train_ppo.py --method rbf [--pretrained]`)
 - [ ] E17 on 50 episodes
 - [ ] World models on the test split, with a stricter open-loop measure
 - [ ] PPO on imagined rollouts (time-boxed)
