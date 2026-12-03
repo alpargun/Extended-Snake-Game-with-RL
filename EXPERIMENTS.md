@@ -124,6 +124,27 @@ Stronger shaping from scratch at 60 Hz (same settings as E22, shaping term scale
 A stronger shaping term does not make PPO eat. Training food stayed at or below 0.02 in both runs. The agents survive for a shorter time and most episodes end at the board edge. Log: `runs_v1/shaping_run.log`.
 Log of both runs: `runs_v1/repeat_run.log`.
 
+## Symmetry augmentation
+
+| ID | Method | Food | Survival | Time limit reached | Files |
+|---|---|---|---|---|---|
+| E31 | E24 trained on random mirror images and rotations, cloning + 8 DAgger rounds | 8.82 ± 4.10 / 8.60 ± 3.91 | 53.8 s / 51.5 s | 64 of 100 | `runs_v1/night/clone_rbf_sym` |
+| E32 | PPO on E31, same settings as E25 | 9.50 ± 3.86 / 9.00 ± 3.78 | 51.3 s / 50.5 s | 55 of 100 | `runs_v1/night/ppo_ego_rbf_sym_seed0` |
+
+50 episodes per protocol. Against E24 / E25 (5.85 / 5.00 and 6.26 / 6.08 food): about 50% more food.
+DAgger: disagreement fell from 0.212 in round 1 to 0.154 in round 8 (E24 stayed at 0.21 to 0.25). Food in the rounds rose from 3.05 to 9.55.
+Diagnosis on 60 other seeds: 9.65 food, disagreement 0.139 (E24: 0.218). Food inside the local view 0.034, outside 0.169. Snake length over 105: 0.185 (E24: 0.302). 26 deaths, 20 of them into the body at mean length 170.
+
+## Perception pretraining (required baseline)
+
+| ID | Method | Result | Files |
+|---|---|---|---|
+| E33 | Perception network: frame-stack encoder on RBF, 4 frames, 5 label heads, 5k steps | Did not learn. Val direction accuracy stayed at 0.402 (the majority class) and head error at 19 cells from step 500 on. Test: speed and acceleration errors equal to predicting the mean, collision recall 0 for every collision kind | `runs_v1/night/perception_rbf` |
+| E34 | Frame-stack PPO on RBF, 3M steps, from scratch | 0.00 / 0.00 food, 8.2 s / 5.5 s | `runs_v1/night/ppo_rbf_seed0` |
+| E35 | Same as E34, encoder from E33 | 0.00 / 0.00 food, 6.3 s / 5.6 s | `runs_v1/night/ppo_rbf_perception_seed0` |
+
+E33 is a failed training run, not a result about perception. Suspected cause: the acceleration labels jump to -80 when braking, so their squared error dominated the loss and the network settled on constant outputs. Fix: smooth L1 for speed and acceleration, head error scaled by 10. E35 starts from a network that predicts constants, so it says nothing about pretraining yet.
+
 ## Design choices and the experiments behind them
 
 | Choice | Evidence | Caveat |
@@ -138,6 +159,7 @@ Log of both runs: `runs_v1/repeat_run.log`.
 | RBF vs raw RGB | E19 vs E20 and E16 vs E17: RBF ahead on food and survival | One seed. E17 has 20 episodes |
 | Larger batches, shaped reward, lower lr for PPO | E18 vs E19: 3.88 vs 5.58 food | Three changes at once |
 | Pixel loss weights | Without them the loss stayed at the all-background value for 300 steps. With them it left that value at step 900 | Not run to the same length without weights |
+| Symmetry augmentation in cloning | E31 vs E24 and E32 vs E25: about 50% more food, disagreement 0.139 vs 0.218 | One seed |
 | Pooled far view | E23 vs E14: the full-detail far view memorizes the training mazes, validation accuracy 0.64 vs 0.93 | |
 | Longer DAgger episodes | E16 vs E24: 5.02 / 4.48 to 5.85 / 5.00 food | 6 vs 8 rounds, E24 has 20 episodes |
 | Staying at 60 Hz | E22 vs E27 and E25 vs E28: action repeat 4 gives no gain from scratch (0.02 vs 0.06 food) and costs food after imitation (6.1 to 6.3 vs 4.6 to 4.9) | One seed |
@@ -145,10 +167,10 @@ Log of both runs: `runs_v1/repeat_run.log`.
 
 ## To run
 
-- [ ] Symmetry augmentation: full run with 8 DAgger rounds (`clone.py --symmetry --dagger 8`), then PPO, compared with E24 and E25. Short check E26 was positive
 - [ ] Expert reference with `evaluate()` on the 50 held-out seeds, saved to `results/`
-- [ ] Perception network (`perception.py`): label metrics on the test split
-- [ ] Frame-stack PPO on RBF features, 3M steps, without and with the perception encoder (`train_ppo.py --method rbf [--pretrained]`)
+- [ ] Perception network with the fixed loss, frame-stack and ego-centered (`perception.py [--ego]`): label metrics on the test split
+- [ ] Frame-stack PPO from the fixed perception encoder (`train_ppo.py --method rbf --pretrained`), compared with E34
+- [ ] Ego-centered PPO from scratch with perception features (`finetune_ppo.py --scratch --perception`), compared with E22
 - [ ] E17 on 50 episodes
 - [ ] World models on the test split, with a stricter open-loop measure
 - [ ] PPO on imagined rollouts (time-boxed)
