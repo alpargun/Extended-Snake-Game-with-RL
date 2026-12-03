@@ -73,9 +73,9 @@ def make_env(repeat, gamma, shaping):
                        shaping_gamma=gamma, shaping_scale=shaping)
 
 
-def train(use_rbf, scratch, seed, steps, device, repeat, shaping):
+def train(use_rbf, scratch, seed, steps, device, repeat, shaping, symmetry):
     kind = "rbf" if use_rbf else "raw"
-    name = f"ppo_ego_{kind}{'_scratch' if scratch else ''}"
+    name = f"ppo_ego_{kind}{'_scratch' if scratch else ''}{'_sym' if symmetry else ''}"
     name += f"{f'_repeat{repeat}' if repeat > 1 else ''}{f'_shaping{shaping:g}' if shaping != 1 else ''}_seed{seed}"
     kwargs, warmup = (SCRATCH_KWARGS, 0) if scratch else (PPO_KWARGS, WARMUP)
     kwargs = dict(kwargs, gamma=kwargs["gamma"] ** repeat)  # same horizon in game time
@@ -90,7 +90,7 @@ def train(use_rbf, scratch, seed, steps, device, repeat, shaping):
 
     if not scratch:
         # actor and critic both start from the cloned network, the value output starts untrained
-        cloned = torch.load(RUNS / f"clone_{kind}" / "policy.pt", map_location="cpu")
+        cloned = torch.load(RUNS / f"clone_{kind}{'_sym' if symmetry else ''}" / "policy.pt", map_location="cpu")
         model.policy.pi_features_extractor.net.load_state_dict(cloned)
         model.policy.vf_features_extractor.net.load_state_dict(cloned)
         model.policy.action_net.load_state_dict({"weight": cloned["actor.weight"], "bias": cloned["actor.bias"]})
@@ -119,5 +119,6 @@ if __name__ == "__main__":
     parser.add_argument("--device", default="mps")
     parser.add_argument("--repeat", type=int, default=REPEAT, help="env steps per decision")
     parser.add_argument("--shaping", type=float, default=1.0, help="scale of the shaping term")
+    parser.add_argument("--symmetry", action="store_true", help="start from the policy cloned with --symmetry")
     args = parser.parse_args()
-    train(not args.raw, args.scratch, args.seed, args.steps, args.device, args.repeat, args.shaping)
+    train(not args.raw, args.scratch, args.seed, args.steps, args.device, args.repeat, args.shaping, args.symmetry)
