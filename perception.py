@@ -29,8 +29,11 @@ class Perception(nn.Module):
         self.encoder = EgoPolicy(True) if ego else Encoder(N_STACK, RBF())
         self.heads = nn.ModuleDict({name: nn.Linear(256, size) for name, size in HEADS.items()})
 
+    def features(self, x):
+        return self.encoder.features(x) if self.ego else self.encoder(x)
+
     def forward(self, x):
-        z = self.encoder.features(x) if self.ego else self.encoder(x)
+        z = self.features(x)
         return {name: head(z) for name, head in self.heads.items()}
 
 
@@ -76,16 +79,21 @@ def metrics(model, d, scale, device, batches=100):
     """Errors in game units on rows spread over the whole split."""
     model.eval()
     rows = d["rows"][np.linspace(0, len(d["rows"]) - 1, batches * BATCH).astype(int)]
-    out = {name: [] for name in HEADS}
+    out, fired = {name: [] for name in HEADS}, []
     for start in range(0, len(rows), BATCH):
-        prediction = model(batch(d, rows[start:start + BATCH], scale, device, model.ego)[0])
-        for name in HEADS:
-            out[name].append(prediction[name].cpu().numpy())
+        z = model.features(batch(d, rows[start:start + BATCH], scale, device, model.ego)[0])
+        fired.append((z > 0).any(0).cpu().numpy())
+        for name, head in model.heads.items():
+            out[name].append(head(z).cpu().numpy())
     model.train()
     out = {name: np.concatenate(values) for name, values in out.items()}
+    head = d["head"][rows]
     result = dict(
-        head_error_cells=float(np.linalg.norm(out["head"] * 80 - d["head"][rows], axis=1).mean()),
-        direction_accuracy=float((out["direction"].argmax(1) == d["direction"][rows]).mean()))
+        live_units=float(np.any(fired, 0).mean()),  # share of the 256 features that fire on any row
+        head_error_cells=float(np.linalg.norm(out["head"] * 80 - head, axis=1).mean()),
+        head_error_of_the_mean_cells=float(np.linalg.norm(head.mean(0) - head, axis=1).mean()),
+        direction_accuracy=float((out["direction"].argmax(1) == d["direction"][rows]).mean()),
+        direction_majority=float(np.bincount(d["direction"][rows]).max() / len(rows)))
     for name, unit in (("speed", "cells_per_s"), ("accel", "cells_per_s2")):
         predicted = out[name][:, 0] * scale[name][1] + scale[name][0]
         result[f"{name}_error_{unit}"] = float(np.abs(predicted - d[name][rows]).mean())
@@ -128,7 +136,7 @@ def train(steps, device, seed, ego):
         optimizer.step()
         if step % 500 == 0 or step == steps:
             m = metrics(model, val, scale, device, batches=20)
-            say(f"{step:6d}  loss {loss.item():.3f}  val: head {m['head_error_cells']:.2f} cells  "
+            say(f"{step:6d}  loss {loss.item():.3f}  live units {m['live_units']:.2f}  val: head {m['head_error_cells']:.2f} cells  "
                 f"direction {m['direction_accuracy']:.3f}  speed {m['speed_error_cells_per_s']:.2f}  "
                 f"accel {m['accel_error_cells_per_s2']:.2f}  collision {m['collision_accuracy']:.3f}")
 
