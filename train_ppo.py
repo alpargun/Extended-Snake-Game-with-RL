@@ -93,8 +93,8 @@ def make_env():
                        repeat=REPEAT, shaping_gamma=PPO_KWARGS["gamma"])
 
 
-def train(method, seed, steps, device):
-    name = f"ppo_{method}_seed{seed}"
+def train(method, seed, steps, device, pretrained):
+    name = f"ppo_{method}{'_perception' if pretrained else ''}_seed{seed}"
     run = RUNS / name
     env = make_vec_env(make_env, n_envs=N_ENVS, monitor_dir=str(run),
                        monitor_kwargs=dict(info_keywords=("score", "collision", "steps")))
@@ -105,19 +105,22 @@ def train(method, seed, steps, device):
     # env i is seeded with 1000 * seed + i, so runs with different seeds share no episodes
     model = PPO("CnnPolicy", env, seed=1000 * seed, device=device, verbose=1, tensorboard_log=str(RUNS / "tb"),
                 policy_kwargs=policy_kwargs, **PPO_KWARGS)
+    if pretrained:  # encoder from perception.py, trained on the simulator labels
+        encoder = torch.load(RUNS / "perception_rbf" / "encoder.pt", map_location="cpu")
+        model.policy.features_extractor.encoder.load_state_dict(encoder)
     start = time.time()
     # a checkpoint every 1M steps, so a long run can be inspected or resumed
     checkpoints = CheckpointCallback(1_000_000 // N_ENVS, str(run), name_prefix="model")
     model.learn(steps, callback=[checkpoints, FoodLogger()], tb_log_name=name)
     minutes = (time.time() - start) / 60
     model.save(run / "model")
-    config = dict(method=method, seed=seed, steps=steps, train_minutes=minutes, device=str(model.device),
+    config = dict(method=method, pretrained=pretrained, seed=seed, steps=steps, train_minutes=minutes, device=str(model.device),
                   n_stack=N_STACK, n_envs=N_ENVS, repeat=REPEAT, p_random=P_RANDOM, max_steps=MAX_STEPS, **PPO_KWARGS,
                   reward="env reward + gamma * phi(s') - phi(s), phi = 1 - manhattan(head, food) / 160",
                   platform=platform.platform(), python=platform.python_version(), torch=torch.__version__,
                   stable_baselines3=stable_baselines3.__version__, gymnasium=gym.__version__)
     (run / "config.json").write_text(json.dumps(config, indent=2))
-    print(f"trained {name} in {minutes:.1f} min")
+    print(f"trained {name} in {minutes:.1f} min", flush=True)
     evaluate(StackedPolicy(model), name)
 
 
@@ -127,5 +130,6 @@ if __name__ == "__main__":
     parser.add_argument("--seed", type=int, default=0)
     parser.add_argument("--steps", type=int, default=1_000_000)
     parser.add_argument("--device", default="auto")
+    parser.add_argument("--pretrained", action="store_true", help="start from the perception encoder (rbf only)")
     args = parser.parse_args()
-    train(args.method, args.seed, args.steps, args.device)
+    train(args.method, args.seed, args.steps, args.device, args.pretrained)
