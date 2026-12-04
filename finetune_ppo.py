@@ -90,14 +90,15 @@ def train(use_rbf, scratch, seed, steps, device, repeat, shaping, symmetry, perc
 
     if not scratch:
         # actor and critic both start from the cloned network, the value output starts untrained
-        cloned = torch.load(RUNS / f"clone_{kind}{'_sym' if symmetry else ''}" / "policy.pt", map_location="cpu")
+        cloned = torch.load(RUNS / f"clone_{kind}{'_sym' if symmetry else ''}{f'_seed{seed}' if seed else ''}" / "policy.pt",
+                            map_location="cpu")
         model.policy.pi_features_extractor.net.load_state_dict(cloned)
         model.policy.vf_features_extractor.net.load_state_dict(cloned)
         model.policy.action_net.load_state_dict({"weight": cloned["actor.weight"], "bias": cloned["actor.bias"]})
 
     if perception:
         # features from perception.py --ego, the action and value outputs start untrained
-        state = torch.load(RUNS / "perception_ego_rbf" / "encoder.pt", map_location="cpu")
+        state = torch.load(RUNS / f"perception_ego_rbf{f'_seed{seed}' if seed else ''}" / "encoder.pt", map_location="cpu")
         model.policy.pi_features_extractor.net.load_state_dict(state)
         model.policy.vf_features_extractor.net.load_state_dict(state)
 
