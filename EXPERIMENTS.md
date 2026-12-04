@@ -130,10 +130,20 @@ Log of both runs: `runs_v1/repeat_run.log`.
 |---|---|---|---|---|---|
 | E31 | E24 trained on random mirror images and rotations, cloning + 8 DAgger rounds | 8.82 ± 4.10 / 8.60 ± 3.91 | 53.8 s / 51.5 s | 64 of 100 | `runs_v1/night/clone_rbf_sym` |
 | E32 | PPO on E31, same settings as E25 | 9.50 ± 3.86 / 9.00 ± 3.78 | 51.3 s / 50.5 s | 55 of 100 | `runs_v1/night/ppo_ego_rbf_sym_seed0` |
+| E40 | E31 with 16 DAgger rounds | 10.58 ± 4.29 / 11.24 ± 3.21 | 53.0 s / 56.4 s | 70 of 100 | `runs_v1/clone_rbf_sym_dagger16` |
+| E41 | E31 with the far view pooled 4x4 instead of 8x8, 8 DAgger rounds | 10.18 ± 3.45 / 10.06 ± 3.33 | 50.2 s / 52.6 s | 53 of 100 | `runs_v1/clone_rbf_sym_pool4_dagger8` |
+| E42 | E40 and E41 together: far view pooled 4x4, 16 DAgger rounds | 11.38 ± 4.08 / 11.20 ± 3.95 | 50.0 s / 50.7 s | 52 of 100 | `runs_v1/clone_rbf_sym_pool4_dagger16` |
+| E43 | PPO on E42, same settings as E25 | 10.96 ± 3.93 / 10.52 ± 3.75 | 50.6 s / 48.8 s | 48 of 100 | `runs_v1/ppo_ego_rbf_sym_pool4_seed0` |
 
 50 episodes per protocol. Against E24 / E25 (5.85 / 5.00 and 6.26 / 6.08 food): about 50% more food.
 DAgger: disagreement fell from 0.212 in round 1 to 0.154 in round 8 (E24 stayed at 0.21 to 0.25). Food in the rounds rose from 3.05 to 9.55.
-Diagnosis on 60 other seeds: 9.65 food, disagreement 0.139 (E24: 0.218). Food inside the local view 0.034, outside 0.169. Snake length over 105: 0.185 (E24: 0.302). 26 deaths, 20 of them into the body at mean length 170.
+E40: rounds 1 to 8 repeat E31 exactly (same seeds). Food in the rounds: 9.61, 9.45, 9.85, 10.39, 10.41, 10.21, 10.60, 10.49 for rounds 9 to 16, disagreement 0.145 to 0.125. The gain flattens after round 12.
+E41: food in round 8 9.38 (E31: 9.55), disagreement 0.151 (E31: 0.154). On the held-out episodes 10.1 against 8.7. Unlike E23, pooling 4x4 with symmetry does not memorize: validation accuracy 0.95, the same as E31.
+Log of both runs: `runs_v1/solve_run.log`.
+E42: food in round 16 11.67, disagreement 0.116. Diagnosis on 60 other seeds: 11.62 food, disagreement 0.111 (E31: 0.139). Food inside the local view 0.068, outside 0.125. Snake length over 105: 0.145 (56% of steps). 30 deaths, 26 into the body at mean length 228. The policy agreed with the expert for all of the last 30 steps before 46% of the body deaths, so the expert would have made the same moves.
+E43: PPO did not improve on E42. Approximate KL per update 0.0004 to 0.0007, so lr 1e-5 barely moves the policy. Training food (sampled actions) 5.7 to 6.7 against 11.4 for E42 with argmax actions on the held-out episodes. PPO optimizes the sampled policy, which eats about half as much.
+Log: `runs_v1/combined_run.log`.
+Diagnosis of E31 on 60 other seeds: 9.65 food, disagreement 0.139 (E24: 0.218). Food inside the local view 0.034, outside 0.169. Snake length over 105: 0.185 (E24: 0.302). 26 deaths, 20 of them into the body at mean length 170.
 
 ## Perception pretraining (required baseline)
 
@@ -187,8 +197,9 @@ Acceleration: smooth L1 predicts the median, so its error is below the error of 
 
 Priority (2026-12-03): close the gap to the expert first, world models after. Seeds wait until the main agent is final.
 
-- [ ] More DAgger rounds: E31 with 16 rounds (`clone.py --symmetry --dagger 16`). Food was still rising at round 8 (8.02, 8.57, 9.55)
-- [ ] Finer far view with symmetry: pooling 4 instead of 8 (`clone.py --symmetry --pool 4 --dagger 8`). E23 memorized the mazes without symmetry and without pooling
+- [ ] PPO on E42 with larger learning rates, 5e-5 and 1e-4 (`finetune_ppo.py --symmetry --pool 4 --lr X`)
+- [ ] If they collapse: PPO with a penalty for drifting from the cloned policy
+- [ ] Expert on the 50 held-out seeds with `evaluate()`
 - [ ] Expert reference with `evaluate()` on the 50 held-out seeds, saved to `results/`
 - [ ] E17 on 50 episodes
 - [ ] World models on the test split, with a stricter open-loop measure
