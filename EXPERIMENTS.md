@@ -143,7 +143,25 @@ Diagnosis on 60 other seeds: 9.65 food, disagreement 0.139 (E24: 0.218). Food in
 | E34 | Frame-stack PPO on RBF, 3M steps, from scratch | 0.00 / 0.00 food, 8.2 s / 5.5 s | `runs_v1/night/ppo_rbf_seed0` |
 | E35 | Same as E34, encoder from E33 | 0.00 / 0.00 food, 6.3 s / 5.6 s | `runs_v1/night/ppo_rbf_perception_seed0` |
 
-E33 is a failed training run, not a result about perception. Suspected cause: the acceleration labels jump to -80 when braking, so their squared error dominated the loss and the network settled on constant outputs. Fix: smooth L1 for speed and acceleration, head error scaled by 10. E35 starts from a network that predicts constants, so it says nothing about pretraining yet.
+Diagnosis of E33, 500 steps each, test split, same labels and loss (smooth L1 for speed and acceleration, head error scaled by 10):
+
+| ID | Encoder | Live units | Head error | Direction accuracy | Speed error | Accel error | Collision recall (wall / body / boundary) |
+|---|---|---|---|---|---|---|---|
+| Trivial | Mean or majority class | | 16.3 cells | 0.358 | 2.01 cells/s | 1.89 cells/s² | 0 / 0 / 0 |
+| E36 | Frame stack, 4 frames | 0.23 | 17.2 cells | 0.358 | 1.97 | 1.18 | 0 / 0 / 0 |
+| E37 | Ego-centered, single frame | 0.33 | 4.1 cells | 0.905 | 1.52 | 1.28 | 0 / 0 / 0.92 |
+
+The frame-stack encoder is alive (23% of the features fire) and still predicts constants. The loss change made no difference. The ego-centered encoder learns head and direction within 500 steps. The head is one white pixel in 80x80, and plain CNNs are known to fail at mapping a single pixel to its coordinates (CoordConv, Liu et al., NeurIPS 2018). The ego-centered network finds the head by construction. This is also a likely reason why frame-stack PPO never learned (E04, E34). E35 started from an encoder that predicts constants and says nothing about pretraining.
+
+| ID | Method | Result | Files |
+|---|---|---|---|
+| E38 | Ego-centered perception network, 5k steps | Test: head 2.9 cells (mean 16.3), direction 0.924 (majority 0.358), speed 1.32 cells/s (mean 2.01), acceleration 1.24 cells/s² (mean 1.89), collision recall wall 0.71, body 0.00, boundary 0.92, none 0.99. 37% live units | `runs_v1/perception_ego_rbf` |
+| E39 | Ego-centered PPO from scratch, starting from the E38 features, same settings as E22 | Food 0.04 / 0.02. Survival 57.0 s / 46.4 s. 82 of 100 reach the time limit. Training food at or below 0.06 for all 3M steps | `runs_v1/ppo_ego_rbf_scratch_perception_seed0` |
+
+E39 against E22 (same network and settings, random start): food unchanged (0.00 / 0.02), survival longer (45.9 s / 28.4 s, 42 of 100 at the time limit). Perception pretraining helps the agent stay alive and does not make it eat. Body collisions within 3 steps are never predicted (206 training rows).
+Log: `runs_v1/perception_run.log`.
+
+Acceleration: smooth L1 predicts the median, so its error is below the error of the mean without learning (E36). Only the frame-stack run is affected.
 
 ## Design choices and the experiments behind them
 
@@ -167,12 +185,13 @@ E33 is a failed training run, not a result about perception. Suspected cause: th
 
 ## To run
 
+Priority (2026-12-03): close the gap to the expert first, world models after. Seeds wait until the main agent is final.
+
+- [ ] More DAgger rounds: E31 with 16 rounds (`clone.py --symmetry --dagger 16`). Food was still rising at round 8 (8.02, 8.57, 9.55)
+- [ ] Finer far view with symmetry: pooling 4 instead of 8 (`clone.py --symmetry --pool 4 --dagger 8`). E23 memorized the mazes without symmetry and without pooling
 - [ ] Expert reference with `evaluate()` on the 50 held-out seeds, saved to `results/`
-- [ ] Perception network with the fixed loss, frame-stack and ego-centered (`perception.py [--ego]`): label metrics on the test split
-- [ ] Frame-stack PPO from the fixed perception encoder (`train_ppo.py --method rbf --pretrained`), compared with E34
-- [ ] Ego-centered PPO from scratch with perception features (`finetune_ppo.py --scratch --perception`), compared with E22
 - [ ] E17 on 50 episodes
 - [ ] World models on the test split, with a stricter open-loop measure
 - [ ] PPO on imagined rollouts (time-boxed)
 - [ ] Learning curves, demo clips, final rollout figure
-- [ ] Seeds 1 and 2 for the final methods, once the architectures are fixed
+- [ ] Seeds for the final methods (3M steps each, seeds 0 to 2): frame-stack PPO raw RGB and RBF, ego-centered PPO from scratch, perception then PPO, cloning with symmetry then PPO. Frame-stack raw RGB seed 0 is rerun at 3M so all PPO runs share one budget. The 21.5M run is kept in `runs_v1/ppo_raw_seed0_21M`
