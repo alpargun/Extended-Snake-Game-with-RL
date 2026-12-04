@@ -109,7 +109,7 @@ def metrics(model, d, scale, device, batches=100):
 def train(steps, device, seed, ego):
     torch.manual_seed(seed)
     rng = np.random.default_rng(seed)
-    run = RUNS / ("perception_ego_rbf" if ego else "perception_rbf")
+    run = RUNS / f"perception_{'ego_rbf' if ego else 'rbf'}{f'_seed{seed}' if seed else ''}"
     run.mkdir(parents=True, exist_ok=True)
     log = open(run / "log.txt", "w")
 
