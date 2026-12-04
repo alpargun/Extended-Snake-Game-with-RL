@@ -18,7 +18,7 @@ RECENT = 30                  # steps before a death that count as leading up to 
 
 
 def main(run):
-    policy = EgoPolicy(use_rbf="raw" not in run)
+    policy = EgoPolicy(use_rbf="raw" not in run, pool=4 if "pool4" in run else 8)
     policy.load_state_dict(torch.load(RUNS / run / "policy.pt", map_location="cpu"))
     agent = Agent(policy.eval())
     env = VisualSnake(gym.make("Snake-v0", max_steps=MAX_STEPS), p_random=0.5, repeat=REPEAT)
