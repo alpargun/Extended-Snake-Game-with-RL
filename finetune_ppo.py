@@ -10,7 +10,7 @@ from stable_baselines3.common.callbacks import BaseCallback, CheckpointCallback
 from stable_baselines3.common.env_util import make_vec_env
 from stable_baselines3.common.torch_layers import BaseFeaturesExtractor
 
-from ego_policy import EgoPolicy
+from ego_policy import POOL, EgoPolicy
 from evaluate import MAX_STEPS, REPEAT, evaluate
 from train_ppo import P_RANDOM, RUNS, FoodLogger
 from visual_env import PALETTE, VisualSnake
@@ -26,9 +26,9 @@ SCRATCH_KWARGS = dict(PPO_KWARGS, learning_rate=2.5e-4, clip_range=0.2, ent_coef
 class EgoExtractor(BaseFeaturesExtractor):
     """The body of EgoPolicy as an SB3 feature extractor. Input: RGB frames (B, 3, 80, 80), values 0-255."""
 
-    def __init__(self, observation_space, use_rbf):
+    def __init__(self, observation_space, use_rbf, pool=POOL):
         super().__init__(observation_space, features_dim=256)
-        self.net = EgoPolicy(use_rbf)
+        self.net = EgoPolicy(use_rbf, pool)
         self.register_buffer("colors", torch.tensor(PALETTE, dtype=torch.float32))
 
     def forward(self, obs):
@@ -73,24 +73,28 @@ def make_env(repeat, gamma, shaping):
                        shaping_gamma=gamma, shaping_scale=shaping)
 
 
-def train(use_rbf, scratch, seed, steps, device, repeat, shaping, symmetry, perception):
+def train(use_rbf, scratch, seed, steps, device, repeat, shaping, symmetry, perception, pool, lr):
     kind = "rbf" if use_rbf else "raw"
-    name = f"ppo_ego_{kind}{'_scratch' if scratch else ''}{'_sym' if symmetry else ''}{'_perception' if perception else ''}"
-    name += f"{f'_repeat{repeat}' if repeat > 1 else ''}{f'_shaping{shaping:g}' if shaping != 1 else ''}_seed{seed}"
+    variant = f"{'_sym' if symmetry else ''}{f'_pool{pool}' if pool != POOL else ''}"  # same suffix as the cloned run
+    name = f"ppo_ego_{kind}{'_scratch' if scratch else ''}{variant}{'_perception' if perception else ''}"
+    name += f"{f'_repeat{repeat}' if repeat > 1 else ''}{f'_shaping{shaping:g}' if shaping != 1 else ''}"
+    name += f"{f'_lr{lr:g}' if lr else ''}_seed{seed}"
     kwargs, warmup = (SCRATCH_KWARGS, 0) if scratch else (PPO_KWARGS, WARMUP)
     kwargs = dict(kwargs, gamma=kwargs["gamma"] ** repeat)  # same horizon in game time
+    if lr:
+        kwargs["learning_rate"] = lr
     run = RUNS / name
     env = make_vec_env(make_env, n_envs=N_ENVS, monitor_dir=str(run),
                        env_kwargs=dict(repeat=repeat, gamma=kwargs["gamma"], shaping=shaping),
                        monitor_kwargs=dict(info_keywords=("score", "collision", "steps")))
-    policy_kwargs = dict(features_extractor_class=EgoExtractor, features_extractor_kwargs=dict(use_rbf=use_rbf),
+    policy_kwargs = dict(features_extractor_class=EgoExtractor, features_extractor_kwargs=dict(use_rbf=use_rbf, pool=pool),
                          net_arch=[], share_features_extractor=False, normalize_images=False)
     model = PPO("CnnPolicy", env, seed=1000 * seed, device=device, verbose=1, tensorboard_log=str(RUNS / "tb"),
                 policy_kwargs=policy_kwargs, **kwargs)
 
     if not scratch:
         # actor and critic both start from the cloned network, the value output starts untrained
-        cloned = torch.load(RUNS / f"clone_{kind}{'_sym' if symmetry else ''}{f'_seed{seed}' if seed else ''}" / "policy.pt",
+        cloned = torch.load(RUNS / f"clone_{kind}{variant}{f'_seed{seed}' if seed else ''}" / "policy.pt",
                             map_location="cpu")
         model.policy.pi_features_extractor.net.load_state_dict(cloned)
         model.policy.vf_features_extractor.net.load_state_dict(cloned)
@@ -128,6 +132,8 @@ if __name__ == "__main__":
     parser.add_argument("--shaping", type=float, default=1.0, help="scale of the shaping term")
     parser.add_argument("--symmetry", action="store_true", help="start from the policy cloned with --symmetry")
     parser.add_argument("--perception", action="store_true", help="with --scratch: start from the perception features")
+    parser.add_argument("--pool", type=int, default=POOL, help="max-pooling of the far view")
+    parser.add_argument("--lr", type=float, default=None, help="learning rate instead of the default of the mode")
     args = parser.parse_args()
     train(not args.raw, args.scratch, args.seed, args.steps, args.device, args.repeat, args.shaping, args.symmetry,
-          args.perception)
+          args.perception, args.pool, args.lr)
