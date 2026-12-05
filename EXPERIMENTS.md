@@ -134,6 +134,8 @@ Log of both runs: `runs_v1/repeat_run.log`.
 | E41 | E31 with the far view pooled 4x4 instead of 8x8, 8 DAgger rounds | 10.18 ± 3.45 / 10.06 ± 3.33 | 50.2 s / 52.6 s | 53 of 100 | `runs_v1/clone_rbf_sym_pool4_dagger8` |
 | E42 | E40 and E41 together: far view pooled 4x4, 16 DAgger rounds | 11.38 ± 4.08 / 11.20 ± 3.95 | 50.0 s / 50.7 s | 52 of 100 | `runs_v1/clone_rbf_sym_pool4_dagger16` |
 | E43 | PPO on E42, same settings as E25 | 10.96 ± 3.93 / 10.52 ± 3.75 | 50.6 s / 48.8 s | 48 of 100 | `runs_v1/ppo_ego_rbf_sym_pool4_seed0` |
+| E44 | PPO on E42, lr 5e-5 instead of 1e-5 | 7.52 ± 4.60 / 8.12 ± 4.06 | 41.3 s / 41.3 s | 29 of 100 | `runs_v1/ppo_ego_rbf_sym_pool4_lr5e-05_seed0` |
+| E45 | PPO on E42, lr 1e-4 | 5.88 ± 3.87 / 5.66 ± 3.76 | 32.8 s / 27.4 s | 9 of 100 | `runs_v1/ppo_ego_rbf_sym_pool4_lr0.0001_seed0` |
 
 50 episodes per protocol. Against E24 / E25 (5.85 / 5.00 and 6.26 / 6.08 food): about 50% more food.
 DAgger: disagreement fell from 0.212 in round 1 to 0.154 in round 8 (E24 stayed at 0.21 to 0.25). Food in the rounds rose from 3.05 to 9.55.
@@ -143,6 +145,7 @@ Log of both runs: `runs_v1/solve_run.log`.
 E42: food in round 16 11.67, disagreement 0.116. Diagnosis on 60 other seeds: 11.62 food, disagreement 0.111 (E31: 0.139). Food inside the local view 0.068, outside 0.125. Snake length over 105: 0.145 (56% of steps). 30 deaths, 26 into the body at mean length 228. The policy agreed with the expert for all of the last 30 steps before 46% of the body deaths, so the expert would have made the same moves.
 E43: PPO did not improve on E42. Approximate KL per update 0.0004 to 0.0007, so lr 1e-5 barely moves the policy. Training food (sampled actions) 5.7 to 6.7 against 11.4 for E42 with argmax actions on the held-out episodes. PPO optimizes the sampled policy, which eats about half as much.
 Log: `runs_v1/combined_run.log`.
+E44, E45: larger steps make PPO worse. Training food fell from 6.8 to 3.3 (lr 5e-5) and from 6.6 to 2.2 (lr 1e-4) over 3M steps, with approximate KL 0.002 and 0.003 per update. At lr 1e-5 (E43) the policy barely moves, above it PPO degrades it. Log: `runs_v1/lr_run.log`.
 Diagnosis of E31 on 60 other seeds: 9.65 food, disagreement 0.139 (E24: 0.218). Food inside the local view 0.034, outside 0.169. Snake length over 105: 0.185 (E24: 0.302). 26 deaths, 20 of them into the body at mean length 170.
 
 ## Perception pretraining (required baseline)
@@ -197,9 +200,10 @@ Acceleration: smooth L1 predicts the median, so its error is below the error of 
 
 Priority (2026-12-03): close the gap to the expert first, world models after. Seeds wait until the main agent is final.
 
-- [ ] PPO on E42 with larger learning rates, 5e-5 and 1e-4 (`finetune_ppo.py --symmetry --pool 4 --lr X`)
-- [ ] If they collapse: PPO with a penalty for drifting from the cloned policy
+- [ ] Optional: PPO with a penalty for drifting from the cloned policy
+- [ ] World model per cell move (JEPA encoder with SIGReg, ConvGRU dynamics, reward, continue and value heads), planning with E42 as the prior. Data: `collect_cells.py`
 - [ ] Expert on the 50 held-out seeds with `evaluate()`
+- [ ] Collision precision next to recall in the perception metrics (the project PDF asks for both)
 - [ ] Expert reference with `evaluate()` on the 50 held-out seeds, saved to `results/`
 - [ ] E17 on 50 episodes
 - [ ] World models on the test split, with a stricter open-loop measure
