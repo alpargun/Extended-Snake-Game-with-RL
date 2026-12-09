@@ -2,7 +2,8 @@
 
 The agent still acts every 1/60 s. A row is stored each time the head enters a new cell.
 Row t holds the frame then, the move that led to it (action id 1-4, 0 in the first row),
-its reward (+1 food, -1 death) and whether the episode ended with it.
+its reward (+1 food, -1 death) and whether the episode ended with it. It also holds, for each
+of the four directions, whether moving there next would end the game, read from the simulator.
 """
 import argparse
 import json
@@ -25,6 +26,22 @@ POLICY = "clone_rbf_sym_pool4"  # E42
 NAMES = list(DIRECTIONS)
 
 
+def deadly(game):
+    """For each direction: does the next move there end the game? A press opposite to the motion is ignored."""
+    (x, y), (dx, dy) = game.snake[0], DIRECTIONS[game.direction]
+    out = []
+    for name in NAMES:
+        mx, my = DIRECTIONS[name]
+        if mx * dx + my * dy == -1:
+            mx, my = dx, dy
+        cell = x + mx, y + my
+        # same rule as SnakeGame._move: the tail cell is free unless the snake grows
+        growing = game.pending_growth > 0 or cell == game.food
+        out.append(not game.inside(cell) or cell in game.walls or
+                   (cell in game.occupied and (growing or cell != game.snake[-1])))
+    return out
+
+
 @torch.no_grad()
 def play(policy, seeds, device):
     envs = [VisualSnake(gym.make("Snake-v0", max_steps=MAX_STEPS), p_random=0.5) for _ in seeds]
@@ -40,6 +57,7 @@ def play(policy, seeds, device):
         rows[i].append(dict(frame=frames[i], action=action, reward=reward, first=first, terminal=terminal,
                             steps=steps[i], head=game.snake[0], speed=game.speed, length=len(game.snake),
                             expert=0 if terminal else teachers[i].act(game), noise=NOISE[i % len(NOISE)],
+                            deadly=[False] * 4 if terminal else deadly(game),
                             seed=seeds[i]))
 
     for i in range(len(seeds)):
