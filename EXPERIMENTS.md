@@ -176,6 +176,22 @@ Log: `runs_v1/perception_run.log`.
 
 Acceleration: smooth L1 predicts the median, so its error is below the error of the mean without learning (E36). Only the frame-stack run is affected.
 
+## World model per cell move
+
+Data D3 (`collect_cells.py`): 200 / 30 / 30 episodes (seeds 70000+, 71000+, 72000+), played by E42 with a random direction held for one cell move with probability 0, 0.05 or 0.1 (cycled over episodes). One row per cell move. Train: 109,510 rows, 1,452 food, 141 deaths, snake length up to 397. No move skipped a cell. Without noise E42 eats 11.2 per episode with 0.4 deaths per episode. With 0.05 and 0.1 noise: 5.9 and 4.5 food, 0.9 and 0.8 deaths. The expert's choice matches the next move in 91% of rows.
+Second version of D3 adds, for each row and each of the four directions, whether moving there next ends the game (from the simulator state). Checked on 12 episodes: the label of the taken move equals the actual outcome in all 2,838 transitions.
+
+Spatial model (`cell_world_model.py`): 20x20x64 latent map, ConvGRU dynamics, 8 moves with frames then 8 open-loop, 20k steps. Planning (`plan_agent.py`): tree search 4 moves deep, E42 as the prior. Food default / random start, 50 episodes.
+
+| ID | Objective | Val at 20k steps (context / open loop) | Planning | Food | Survival |
+|---|---|---|---|---|---|
+| E46 | JEPA (SIGReg) | Death recall 0.08 / 0.17, precision 0.33 / 0.49. Policy accuracy 0.56 / 0.58 (0.76 / 0.83 at 5k steps). Food recall 0.08 / 0.02 | Search alone | 0.00 / 0.00 | 12.1 s / 6.5 s |
+| E47 | Same model as E46 | | Search overrides E42 above a margin of 0.1 | 0.42 / 0.24 | 16.9 s / 9.1 s |
+| E48 | Reconstruction | Death recall 0.21 / 0.26, precision 0.46 / 0.49. Policy accuracy 0.58 / 0.59 (0.60 / 0.74 at 5k). Food recall 0.55 / 0.34. Head pixel 0.99 | Search overrides E42 above a margin of 0.1 | 0.66 / 0.28 | 10.4 s / 11.6 s |
+
+E42 alone: 11.38 / 11.20. The search changed the move of E42 in 27% to 65% of the cell moves and made it far worse. Two causes in the logs: the training losses keep falling while validation policy accuracy falls from 0.83 to 0.58 (200 training mazes, no symmetry augmentation), and death recall never passes 0.3 although the label only depends on the cells next to the head. The heads read the whole 20x20 map, like the frame-stack encoder that could not find the head (E36). Files: `runs_v1/cell_world_model`.
+Next version (`latent_world_model.py`): vector latent from the ego-centered encoder, MLP dynamics, same heads, symmetry augmentation.
+
 ## Design choices and the experiments behind them
 
 | Choice | Evidence | Caveat |
