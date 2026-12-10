@@ -99,9 +99,9 @@ def play_and_label(policy, seeds, device):
     return torch.tensor(np.array(frames)), torch.tensor(targets), food / len(envs), wrong / steps
 
 
-def train(use_rbf, steps, dagger, episodes, device, seed, symmetry, pool):
+def train(use_rbf, steps, dagger, episodes, device, seed, symmetry, pool, pre_pool=False):
     torch.manual_seed(seed)
-    name = f"clone_{'rbf' if use_rbf else 'raw'}{'_sym' if symmetry else ''}{f'_pool{pool}' if pool != POOL else ''}{f'_seed{seed}' if seed else ''}"
+    name = f"clone_{'rbf' if use_rbf else 'raw'}{'_sym' if symmetry else ''}{f'_pool{pool}' if pool != POOL else ''}{'_prepool' if pre_pool else ''}{f'_seed{seed}' if seed else ''}"
     run = RUNS / name
     run.mkdir(parents=True, exist_ok=True)
     log = open(run / "log.txt", "w")
@@ -115,7 +115,7 @@ def train(use_rbf, steps, dagger, episodes, device, seed, symmetry, pool):
     val_frames, val_target, val_turn = load("val")
     spread = torch.linspace(0, len(val_frames) - 1, 20 * BATCH).long()  # rows from all validation episodes
     val_frames, val_target, val_turn = val_frames[spread], val_target[spread], val_turn[spread]
-    policy = EgoPolicy(use_rbf, pool).to(device)
+    policy = EgoPolicy(use_rbf, pool, pre_pool=pre_pool).to(device)
     optimizer = torch.optim.Adam(policy.parameters(), lr=3e-4)
 
     def fit(steps):
@@ -164,5 +164,6 @@ if __name__ == "__main__":
     parser.add_argument("--seed", type=int, default=0)
     parser.add_argument("--symmetry", action="store_true", help="train on random mirror images and rotations")
     parser.add_argument("--pool", type=int, default=POOL, help="max-pooling of the far view")
+    parser.add_argument("--prepool", action="store_true", help="apply learned color projection before far-view pooling")
     args = parser.parse_args()
-    train(not args.raw, args.steps, args.dagger, args.episodes, args.device, args.seed, args.symmetry, args.pool)
+    train(not args.raw, args.steps, args.dagger, args.episodes, args.device, args.seed, args.symmetry, args.pool, args.prepool)
