@@ -233,9 +233,13 @@ Snapshot of 2026-12-10, before further code changes. 50 held-out episodes per pr
 | Cloning + DAgger | 2 | 11.70 ± 3.72 / 10.50 ± 3.60 | 11.40 / 10.16 | 55.0 / 53.2 | 68 |
 | Cloning, then PPO at 60 Hz (lr 1e-5) | 0 | 10.96 ± 3.93 / 10.52 ± 3.75 | 10.48 / 9.96 | 50.6 / 48.8 | 48 |
 | Cloning, then PPO at 60 Hz | 1 | 9.80 ± 4.58 / 10.12 ± 4.43 | 9.18 / 9.56 | 45.3 / 47.7 | 41 |
-| Cloning, then PPO at 60 Hz | 2 | running at the time of the snapshot, `results/ppo_ego_rbf_sym_pool4_seed2.csv` | | | |
+| Cloning, then PPO at 60 Hz | 2 | 10.00 ± 4.11 / 10.26 ± 4.16 | 9.46 / 9.80 | 50.7 / 52.2 | 50 |
 
-Cloned policy over the three seeds: 11.32 ± 0.41 / 11.03 ± 0.46 food (mean and standard deviation over seeds).
+Cloned policy over the three seeds: 11.32 ± 0.41 / 11.03 ± 0.46 food (mean and standard deviation over seeds). PPO at 60 Hz on top, mean over the three seeds: 10.25 / 10.30. It ends below its cloned policy in every seed.
+Note (2026-12-10): `eval_expert.py` was not yet committed when this entry was logged. It is committed separately with the cell-move PPO work.
+Scripted expert on the same 50 held-out seeds (`eval_expert.py`, `results/expert.csv`): 18.30 ± 5.16 / 18.44 ± 4.68 food, return 18.00 / 18.04, survival 55.9 s / 55.6 s, 65 of 100 reach 60 s, 33 body and 2 wall collisions. This replaces the 17.8 from the 12-seed test. The cloned policy reaches 61% of it.
+Learning curves for the report: `report/curves.png`, drawn by `report/fig.py` from `report/curves.json` (binned from the monitor files).
+Reloading a saved policy: `play.py <run>` evaluates it on the held-out seeds, `play.py <run> --gif <maze seed>` saves an episode to `videos/`. Add `--folder runs_v1/final_snapshot` for the archived copies.
 Perception network (ego-centered, test split), seeds 0 / 1 / 2: head error 2.9 / 3.4 / 3.1 cells, direction accuracy 0.924 / 0.926 / 0.925. Seed 2 collision recall: wall 0.79, body 0.00, boundary 0.83.
 Not run: `finetune_ppo.py --sharpen` (the flag exists, one stopped attempt of 16k steps in `sharp_run.log`).
 Still missing for the project specification: frame-stack PPO raw RGB seed 0 at 3M steps, collision precision per class, learning curves, expert on the 50 held-out seeds, time of perception pretraining.
