@@ -199,10 +199,13 @@ Latent model (`latent_world_model.py`), 10k steps, encoder initialized from E42.
 | E42 | Cloned policy alone | 11.38 / 11.20 | 50.0 s / 50.7 s | 38 / 10 / 0 | |
 | E49 | Search overrides E42 above a margin of 0.1 | 6.78 / 6.28 | 48.5 s / 46.0 s | 43 / 13 / 1 | 3,812 of 55,129 |
 | E50 | Search alone | 1.20 / 0.94 | 42.6 s / 35.6 s | 54 / 4 / 2 | 9,612 of 21,918 |
+| E51 | Survival-only search (ignores food and value), margin 0.3 | 11.54 / 11.28 | 51.4 s / 50.9 s | 43 / 6 / 0 | printed in the terminal, not saved |
 
 The model predicts death and food on held-out data, and planning with it still lowers the score. E50 survives and barely eats: beyond 6 moves the food is only visible through the value head, whose error (0.23) is larger than the margin. In E49 the search changes 7% of the moves and body deaths do not fall. Files: `runs_v1/latent_world_model`.
 
-Seed 1, same settings as seed 0: frame-stack PPO raw RGB 0.00 / 0.00, frame-stack PPO RBF 0.00 / 0.02, ego-centered PPO from scratch 0.04 / 0.04 (survival 58.1 s / 32.7 s).
+E51: same food as E42 within noise, and body deaths do not fall (43 against 38). Avoiding the deaths the model can see 6 moves ahead does not remove the traps.
+
+Seed 1, same settings as seed 0: frame-stack PPO raw RGB 0.00 / 0.00, frame-stack PPO RBF 0.00 / 0.02, ego-centered PPO from scratch 0.04 / 0.04 (survival 58.1 s / 32.7 s), perception then PPO 0.06 / 0.02 (survival 58.9 s / 47.5 s). Perception network seed 1: head error 3.4 cells, direction accuracy 0.926. Cloning with symmetry, 4x4 far view, 16 DAgger rounds, seed 1: 10.88 ± 3.77 / 11.38 ± 4.03, survival 49.6 s / 51.8 s (seed 0, E42: 11.38 / 11.20). Log: `runs_v1/seed1/night2_run.log`.
 
 ## Design choices and the experiments behind them
 
@@ -226,7 +229,6 @@ Seed 1, same settings as seed 0: frame-stack PPO raw RGB 0.00 / 0.00, frame-stac
 
 ## To run
 
-- [ ] Survival-only search (`plan_latent.py --survival --margin 0.3`): the search ignores food and value and only avoids predicted death
 - [ ] Frame-stack PPO raw RGB seed 0 at 3M steps, to match the budget of the other PPO runs
 Priority (2026-12-03): close the gap to the expert first, world models after. Seeds wait until the main agent is final.
 
