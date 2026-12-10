@@ -44,7 +44,8 @@ def load(split):
     return dict(frame=torch.tensor(d["frame"]), action=torch.tensor(d["action"]),
                 food=torch.tensor(d["reward"] > 0).float(), first=torch.tensor(first),
                 terminal=torch.tensor(terminal), value=torch.tensor(value), known=torch.tensor(known),
-                expert=torch.tensor(d["expert"]), deadly=torch.tensor(d["deadly"]).float())
+                expert=torch.tensor(d["expert"]), deadly=torch.tensor(d["deadly"]).float(),
+                noise=torch.tensor(d["noise"], dtype=torch.float32))
 
 
 def head(outputs):

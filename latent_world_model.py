@@ -47,7 +47,7 @@ class LatentWorldModel(nn.Module):
         """Latent after a move in direction action (1-4)."""
         return self.dynamics(torch.cat([z, F.one_hot(action - 1, 4).float()], 1))
 
-    def loss(self, batch):
+    def loss(self, batch, clean_value=False):
         frames, actions = batch["frame"], batch["action"]
         B, T = actions.shape
         real = self.encode(frames.flatten(0, 1)).view(B, T, LATENT)
@@ -64,7 +64,11 @@ class LatentWorldModel(nn.Module):
             return torch.cat([batch[key], batch[key][:, 1:]], 1).flatten(0, 1)
 
         alive = ~rows("terminal")
-        known = (alive & rows("known")).float()
+        known_mask = alive & rows("known")
+        if clean_value:
+            # only train value on noise-free E42 episodes so mixed-noise returns do not conflict
+            known_mask = known_mask & (rows("noise") == 0)
+        known = known_mask.float()
         after_move = torch.cat([real[:, 1:], imagined], 1).flatten(0, 1)
         ate = torch.cat([batch["food"][:, 1:], batch["food"][:, 1:]], 1).flatten()
         losses = dict(
@@ -121,7 +125,7 @@ def sample_batch(data, starts, device, symmetry):
     return {key: value.to(device) for key, value in batch.items()}
 
 
-def train(steps, device, seed, scratch):
+def train(steps, device, seed, scratch, clean_value=False):
     torch.manual_seed(seed)
     data, val = load("train"), load("val")
     starts, val_starts = window_starts(data), window_starts(val)
@@ -130,7 +134,7 @@ def train(steps, device, seed, scratch):
         model.encoder.load_state_dict(torch.load(RUNS / PRETRAINED / "policy.pt", map_location="cpu"))
     model = model.to(device)
     optimizer = torch.optim.Adam(model.parameters(), lr=3e-4)
-    run = RUNS / f"latent_world_model{'_scratch' if scratch else ''}"
+    run = RUNS / f"latent_world_model{'_scratch' if scratch else ''}{'_cleanval' if clean_value else ''}"
     run.mkdir(parents=True, exist_ok=True)
     log = open(run / "log.txt", "w")
 
@@ -141,7 +145,7 @@ def train(steps, device, seed, scratch):
 
     start = time.time()
     for step in range(1, steps + 1):
-        total, losses, _ = model.loss(sample_batch(data, starts, device, True))
+        total, losses, _ = model.loss(sample_batch(data, starts, device, True), clean_value=clean_value)
         optimizer.zero_grad()
         total.backward()
         nn.utils.clip_grad_norm_(model.parameters(), 100)
@@ -152,7 +156,8 @@ def train(steps, device, seed, scratch):
         if step % 1000 == 0 or step == steps:
             model.eval()
             with torch.no_grad():
-                batches = [model.loss(sample_batch(val, val_starts, device, False))[2] for _ in range(20)]
+                batches = [model.loss(sample_batch(val, val_starts, device, False), clean_value=clean_value)[2]
+                           for _ in range(20)]
             model.train()
             say("   val  " + "  ".join(f"{key} {sum(b[key].item() for b in batches) / len(batches):.3f}"
                                       for key in batches[0]))
@@ -166,5 +171,6 @@ if __name__ == "__main__":
     parser.add_argument("--device", default="mps")
     parser.add_argument("--seed", type=int, default=0)
     parser.add_argument("--scratch", action="store_true", help="random encoder instead of the cloned policy's")
+    parser.add_argument("--clean-value", action="store_true", help="train value head only on noise=0 episodes")
     args = parser.parse_args()
-    train(args.steps, args.device, args.seed, args.scratch)
+    train(args.steps, args.device, args.seed, args.scratch, args.clean_value)
