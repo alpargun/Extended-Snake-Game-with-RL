@@ -192,6 +192,18 @@ Spatial model (`cell_world_model.py`): 20x20x64 latent map, ConvGRU dynamics, 8 
 E42 alone: 11.38 / 11.20. The search changed the move of E42 in 27% to 65% of the cell moves and made it far worse. Two causes in the logs: the training losses keep falling while validation policy accuracy falls from 0.83 to 0.58 (200 training mazes, no symmetry augmentation), and death recall never passes 0.3 although the label only depends on the cells next to the head. The heads read the whole 20x20 map, like the frame-stack encoder that could not find the head (E36). Files: `runs_v1/cell_world_model`.
 Next version (`latent_world_model.py`): vector latent from the ego-centered encoder, MLP dynamics, same heads, symmetry augmentation.
 
+Latent model (`latent_world_model.py`), 10k steps, encoder initialized from E42. Val: death recall 0.98 on the real frame, 0.86 one move ahead, 0.79 eight moves ahead (precision 0.99 / 0.96 / 0.81). Food recall on imagined moves 0.85. Policy accuracy 0.91 / 0.89 / 0.84. Value error 0.23 to 0.28. Latent error one move ahead 0.29 against 0.44 for copying the current latent, eight moves ahead 0.50 against 1.50. Validation did not get worse during training.
+
+| ID | Planning (`plan_latent.py`), depth 6 | Food | Survival | Deaths body / wall / boundary | Moves changed |
+|---|---|---|---|---|---|
+| E42 | Cloned policy alone | 11.38 / 11.20 | 50.0 s / 50.7 s | 38 / 10 / 0 | |
+| E49 | Search overrides E42 above a margin of 0.1 | 6.78 / 6.28 | 48.5 s / 46.0 s | 43 / 13 / 1 | 3,812 of 55,129 |
+| E50 | Search alone | 1.20 / 0.94 | 42.6 s / 35.6 s | 54 / 4 / 2 | 9,612 of 21,918 |
+
+The model predicts death and food on held-out data, and planning with it still lowers the score. E50 survives and barely eats: beyond 6 moves the food is only visible through the value head, whose error (0.23) is larger than the margin. In E49 the search changes 7% of the moves and body deaths do not fall. Files: `runs_v1/latent_world_model`.
+
+Seed 1, same settings as seed 0: frame-stack PPO raw RGB 0.00 / 0.00, frame-stack PPO RBF 0.00 / 0.02, ego-centered PPO from scratch 0.04 / 0.04 (survival 58.1 s / 32.7 s).
+
 ## Design choices and the experiments behind them
 
 | Choice | Evidence | Caveat |
@@ -214,6 +226,8 @@ Next version (`latent_world_model.py`): vector latent from the ego-centered enco
 
 ## To run
 
+- [ ] Survival-only search (`plan_latent.py --survival --margin 0.3`): the search ignores food and value and only avoids predicted death
+- [ ] Frame-stack PPO raw RGB seed 0 at 3M steps, to match the budget of the other PPO runs
 Priority (2026-12-03): close the gap to the expert first, world models after. Seeds wait until the main agent is final.
 
 - [ ] Optional: PPO with a penalty for drifting from the cloned policy
