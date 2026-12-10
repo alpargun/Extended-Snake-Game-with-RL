@@ -207,6 +207,39 @@ E51: same food as E42 within noise, and body deaths do not fall (43 against 38).
 
 Seed 1, same settings as seed 0: frame-stack PPO raw RGB 0.00 / 0.00, frame-stack PPO RBF 0.00 / 0.02, ego-centered PPO from scratch 0.04 / 0.04 (survival 58.1 s / 32.7 s), perception then PPO 0.06 / 0.02 (survival 58.9 s / 47.5 s). Perception network seed 1: head error 3.4 cells, direction accuracy 0.926. Cloning with symmetry, 4x4 far view, 16 DAgger rounds, seed 1: 10.88 ± 3.77 / 11.38 ± 4.03, survival 49.6 s / 51.8 s (seed 0, E42: 11.38 / 11.20). Log: `runs_v1/seed1/night2_run.log`.
 
+Seed 2 and the rest of seed 1 (`seed2_run.log`), same settings as seed 0: PPO on the cloned policy seed 1 9.80 ± 4.58 / 10.12 ± 4.43 (cloned policy seed 1: 10.88 / 11.38). Seed 2: frame-stack PPO raw RGB 0.00 / 0.00, frame-stack PPO RBF 0.00 / 0.00, ego-centered PPO from scratch 0.02 / 0.04, perception then PPO 0.00 / 0.02, cloning with 16 DAgger rounds 11.70 ± 3.72 / 10.50 ± 3.60.
+
+## Final results across training seeds
+
+Snapshot of 2026-12-10, before further code changes. 50 held-out episodes per protocol, default / random start. Copies of all result files, logs, cloned policies, perception encoders and PPO models: `runs_v1/final_snapshot`.
+
+| Method | Seed | Food | Return | Survival (s) | Reaching 60 s |
+|---|---|---|---|---|---|
+| Random actions | | 0.00 / 0.00 | -1.00 / -1.00 | 1.0 / 0.8 | 0 of 100 |
+| Frame-stack PPO, raw RGB | 1 | 0.00 / 0.00 | -1.00 / -1.00 | 7.0 / 4.0 | 0 |
+| Frame-stack PPO, raw RGB | 2 | 0.00 / 0.00 | -1.00 / -1.00 | 6.8 / 5.4 | 0 |
+| Frame-stack PPO, RBF | 0 | 0.00 / 0.00 | -1.00 / -1.00 | 8.2 / 5.5 | 0 |
+| Frame-stack PPO, RBF | 1 | 0.00 / 0.02 | -1.00 / -0.98 | 7.7 / 5.8 | 0 |
+| Frame-stack PPO, RBF | 2 | 0.00 / 0.00 | -1.00 / -1.00 | 6.3 / 5.1 | 0 |
+| Ego PPO from scratch, raw RGB | 0 | 0.00 / 0.02 | -0.02 / -0.24 | 58.9 / 48.9 | 86 |
+| Ego PPO from scratch, RBF | 0 | 0.00 / 0.02 | -0.40 / -0.74 | 45.9 / 28.4 | 42 |
+| Ego PPO from scratch, RBF | 1 | 0.04 / 0.04 | -0.02 / -0.58 | 58.1 / 32.7 | 66 |
+| Ego PPO from scratch, RBF | 2 | 0.02 / 0.04 | -0.28 / -0.36 | 46.6 / 41.8 | 65 |
+| Ego perception, then PPO | 0 | 0.04 / 0.02 | -0.02 / -0.28 | 57.0 / 46.4 | 82 |
+| Ego perception, then PPO | 1 | 0.06 / 0.02 | 0.04 / -0.34 | 58.9 / 47.5 | 81 |
+| Ego perception, then PPO | 2 | 0.00 / 0.02 | -0.02 / -0.32 | 58.9 / 45.1 | 82 |
+| Cloning + DAgger (E42 settings) | 0 | 11.38 ± 4.08 / 11.20 ± 3.95 | 10.88 / 10.74 | 50.0 / 50.7 | 52 |
+| Cloning + DAgger | 1 | 10.88 ± 3.77 / 11.38 ± 4.03 | 10.36 / 10.96 | 49.6 / 51.8 | 53 |
+| Cloning + DAgger | 2 | 11.70 ± 3.72 / 10.50 ± 3.60 | 11.40 / 10.16 | 55.0 / 53.2 | 68 |
+| Cloning, then PPO at 60 Hz (lr 1e-5) | 0 | 10.96 ± 3.93 / 10.52 ± 3.75 | 10.48 / 9.96 | 50.6 / 48.8 | 48 |
+| Cloning, then PPO at 60 Hz | 1 | 9.80 ± 4.58 / 10.12 ± 4.43 | 9.18 / 9.56 | 45.3 / 47.7 | 41 |
+| Cloning, then PPO at 60 Hz | 2 | running at the time of the snapshot, `results/ppo_ego_rbf_sym_pool4_seed2.csv` | | | |
+
+Cloned policy over the three seeds: 11.32 ± 0.41 / 11.03 ± 0.46 food (mean and standard deviation over seeds).
+Perception network (ego-centered, test split), seeds 0 / 1 / 2: head error 2.9 / 3.4 / 3.1 cells, direction accuracy 0.924 / 0.926 / 0.925. Seed 2 collision recall: wall 0.79, body 0.00, boundary 0.83.
+Not run: `finetune_ppo.py --sharpen` (the flag exists, one stopped attempt of 16k steps in `sharp_run.log`).
+Still missing for the project specification: frame-stack PPO raw RGB seed 0 at 3M steps, collision precision per class, learning curves, expert on the 50 held-out seeds, time of perception pretraining.
+
 ## Design choices and the experiments behind them
 
 | Choice | Evidence | Caveat |
