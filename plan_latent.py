@@ -5,6 +5,8 @@ reverse, down to --depth moves, backing up
     Q = -p_death + (1 - p_death) * (p_food + gamma * max Q of the next move)
 with the value head at the leaves. The cloned policy (E42) picks the move unless the search
 finds a move better by more than --margin. Without --margin the search alone decides.
+With --survival the search ignores food and value: Q is minus the chance to die within
+--depth moves, so it only steps in when the policy's move looks deadly.
 Between cell moves the chosen direction is pressed at every step, as in the expert labels.
 """
 import argparse
@@ -24,7 +26,7 @@ OPPOSITE = {1: 2, 2: 1, 3: 4, 4: 3}
 VALID = torch.tensor([[d for d in (1, 2, 3, 4) if d != OPPOSITE[last]] for last in (1, 2, 3, 4)])
 
 
-def search(model, z, last, depth):
+def search(model, z, last, depth, survival=False):
     """Q of the three moves from latent z (1, LATENT) after a move in direction last."""
     levels, dirs = [], torch.tensor([last])
     for _ in range(depth):
@@ -34,6 +36,8 @@ def search(model, z, last, depth):
         levels.append((model.food(z)[:, 0].sigmoid().view(-1, 3), dead))
         dirs = moves.flatten()
     value = model.value(z)[:, 0]
+    if survival:
+        value, levels = 0 * value, [(0 * food, dead) for food, dead in levels]
     for food, dead in reversed(levels):
         q = -dead + (1 - dead) * (food + GAMMA * value.view(-1, 3))
         value = q.max(1).values
@@ -41,8 +45,8 @@ def search(model, z, last, depth):
 
 
 class Planner:
-    def __init__(self, model, prior, depth, margin):
-        self.model, self.prior, self.depth, self.margin = model, prior, depth, margin
+    def __init__(self, model, prior, depth, margin, survival):
+        self.model, self.prior, self.depth, self.margin, self.survival = model, prior, depth, margin, survival
         self.decisions = self.overrides = 0
 
     def reset(self, seed):
@@ -65,7 +69,7 @@ class Planner:
             return action
         # no input or a reversal keeps the snake going straight
         choice = action if action in OPPOSITE and action != OPPOSITE[self.last] else self.last
-        q, moves = search(self.model, self.model.encode(frame), self.last, self.depth)
+        q, moves = search(self.model, self.model.encode(frame), self.last, self.depth, self.survival)
         best = int(moves[q.argmax()])
         self.decisions += 1
         if best != choice and (self.margin is None or q[moves == choice] < q.max() - self.margin):
@@ -79,6 +83,7 @@ if __name__ == "__main__":
     parser.add_argument("--run", default="latent_world_model")
     parser.add_argument("--depth", type=int, default=6)
     parser.add_argument("--margin", type=float, default=None, help="leave out to let the search decide alone")
+    parser.add_argument("--survival", action="store_true", help="the search only avoids death")
     parser.add_argument("--episodes", type=int, default=50, help="held-out episodes per start protocol")
     args = parser.parse_args()
     torch.set_grad_enabled(False)
@@ -86,8 +91,9 @@ if __name__ == "__main__":
     model.load_state_dict(torch.load(RUNS / args.run / "model.pt", map_location="cpu"))
     prior = EgoPolicy(True, pool=4)
     prior.load_state_dict(torch.load(RUNS / PRETRAINED / "policy.pt", map_location="cpu"))
-    agent = Planner(model.eval(), prior.eval(), args.depth, args.margin)
+    agent = Planner(model.eval(), prior.eval(), args.depth, args.margin, args.survival)
     name = f"plan_{args.run}_depth{args.depth}{f'_margin{args.margin:g}' if args.margin is not None else ''}"
+    name += "_survival" if args.survival else ""
     evaluate(agent, name, seeds=EVAL_SEEDS[:args.episodes])
     print(f"{name}: the search changed the move of the cloned policy in {agent.overrides} of "
           f"{agent.decisions} cell moves", flush=True)
