@@ -1,0 +1,367 @@
+\documentclass[10pt,twocolumn]{article}
+\usepackage[margin=0.75in]{geometry}
+\usepackage{amsmath,booktabs,graphicx,xcolor,caption}
+\usepackage[hidelinks]{hyperref}
+\captionsetup{font=small}
+\newcommand{\todo}[1]{\textcolor{red}{[TODO: #1]}}
+\setlength{\tabcolsep}{4pt}
+
+\title{Deep Reinforcement Learning from Pixels for an Accelerating Snake Game:\\
+PPO, Imitation and Latent World Models}
+\author{Alp Argun \and \todo{partner name}\\
+ECEN 522 Reinforcement Learning, Santa Clara University}
+\date{December 2026}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+A visual agent is trained for a 2D Snake game with acceleration on an $80\times80$ board at 60~Hz.
+Each pixel is expanded to 32 random Fourier features, and all policies act on image frames only.
+PPO trained from random weights learns to survive and does not learn to eat in any of eleven
+configurations, including action repeat, stronger reward shaping and supervised perception
+pretraining (at most 0.06 food per 60~s episode). The cause is traced to two measurable
+effects: a convolutional network on the whole board does not locate the single head pixel,
+and exploration at 60~Hz rarely reaches the food. An ego-centered network removes the first
+effect. Imitation of a scripted shortest-path player with DAgger and symmetry augmentation
+removes the second and reaches $11.4$ and $11.2$ food per episode on held-out mazes under the
+two start protocols. Over three training seeds the mean is $11.3$ and $11.0$. PPO fine-tuning
+does not improve this policy. An action-conditioned latent world model with a joint-embedding
+objective predicts collisions eight cell moves ahead with a recall of 0.79 on held-out episodes.
+Tree search with this model matches the cloned policy and does not exceed it.
+\end{abstract}
+
+\section{Task}
+The environment is \texttt{Snake-v0} with the settings of the project specification: board size
+80, wall density 0.01, base speed 4 cells/s, acceleration 2 cells/s$^2$, maximum speed 512 cells/s,
+deceleration 80 cells/s$^2$ and growth 20 cells per food. One step advances the game by $1/60$~s.
+The five actions are no input, up, down, left and right. A press perpendicular to the motion turns
+the snake and brakes it to the base speed. A press along or against the motion is ignored. The
+reward is $+1$ for food and $-1$ for a collision. Episodes are limited to 3600 steps (60~s).
+
+The head enters a new cell every 15 steps at the base speed and every 4 steps (median) at the speeds
+reached in play (the mean speed of the best agent is 18.5 cells/s). A Gymnasium wrapper returns the
+board as an $80\times80\times3$ image with the five colors of the renderer. The simulator state is
+used for labels and evaluation only. The game physics are unchanged.
+
+\section{Method}
+\subsection{RBF feature expansion}
+Each normalized RGB pixel $x\in[0,1]^3$ is mapped to random Fourier features~\cite{rff},
+\begin{equation}
+z(x)=\sqrt{2/n}\,\cos(xW+b),\qquad n=32
+\end{equation}
+with $W$ and $b$ drawn once by \texttt{sklearn.kernel\_approximation.RBFSampler}
+($\gamma=1$, seed 0) and saved to \texttt{rbf\_mapping.npz}. A PyTorch module loads the same
+arrays. Its output matches the scikit-learn output within $2.4\times10^{-7}$. The mapping is fixed
+and is used in training and inference of every RBF method.
+
+\subsection{Data and labels}
+The perception data set holds 1500 training, 150 validation and 150 test episodes of at most 300
+steps (405{,}395, 40{,}666 and 41{,}154 frames), split by episode with disjoint seed ranges
+(20000, 30000 and 40000). Half of the episodes use a random safe start with a snake length drawn
+uniformly from 5 to 40. The episodes are played by a scripted expert, by the expert with 10\%
+random actions and by a player that turns at random. Each frame is stored with the head position,
+direction, speed, acceleration and the collision kind (none, wall, body or boundary) that occurs
+within the next three steps when a cloned simulator is advanced without steering. Collisions are
+rare: 1038 of 405{,}395 training frames carry a collision label.
+
+\subsection{Networks}
+\textbf{Frame-stack network.} The first network follows the usual design for visual control:
+the last four frames are stacked, expanded with the RBF mapping and passed through four strided
+convolutions and a linear layer to 256 features.
+
+\textbf{Ego-centered network.} The second network shifts each frame so that the head is in the
+center before any convolution. It reads two views: the $31\times31$ cells around the head at full
+detail, and the whole board ($160\times160$ cells around the head, cells outside the board drawn as
+wall) max-pooled by a factor of 4. Each view passes through convolutions, and a linear layer
+joins them into 256 features. An actor with five outputs and a critic with one output read these
+features. The network acts on a single frame. The frame shows the position and the heading of the
+snake, and the label to imitate does not depend on speed (Section~\ref{sec:imitation}).
+
+\subsection{Perception pretraining}
+The encoder is trained with five linear heads on its 256 features: head position (squared error),
+direction (cross-entropy), speed and acceleration (smooth L1) and collision kind (cross-entropy
+with class weights). Training runs for 5000 steps with batch size 128. The trained encoder
+initializes the actor and the critic of PPO, which then fine-tunes all layers.
+
+\subsection{PPO}
+PPO~\cite{ppo} from Stable-Baselines3~\cite{sb3} is used. Training uses the environment reward plus the
+potential-based term $\gamma\Phi(s')-\Phi(s)$ with $\Phi=1-d/160$, where $d$ is the Manhattan
+distance from the head to the food and $\Phi=0$ in terminal states. This term does not change the
+optimal policy~\cite{shaping}. All evaluations use the environment reward. Time-limit truncation is handled by
+the library and is separate from termination. Table~\ref{tab:ppo} lists the settings. Half of
+the training episodes use the random start.
+
+\begin{table}[t]\centering\small
+\caption{PPO settings. All runs use 3M environment steps, $\gamma=0.997$, $\lambda=0.95$ and 4 epochs.}\label{tab:ppo}
+\resizebox{\columnwidth}{!}{\begin{tabular}{lccc}\toprule
+ & Frame stack & Ego, scratch & Ego, fine-tune\\\midrule
+Environments $\times$ steps & $8\times512$ & $16\times1024$ & $16\times1024$\\
+Batch size & 256 & 512 & 512\\
+Learning rate & $2.5\times10^{-4}$ & $2.5\times10^{-4}$ & $10^{-5}$\\
+Clip range & 0.2 & 0.2 & 0.1\\
+Entropy coefficient & 0.01 & 0.01 & 0\\\bottomrule
+\end{tabular}}
+\end{table}
+
+\subsection{Imitation with DAgger}\label{sec:imitation}
+A scripted expert with simulator access follows a shortest free path to the food (breadth-first
+search, replanned at every cell move). Its label for a frame is the direction to hold. The game
+ignores a press along the motion, so pressing this direction at every step plays like the expert
+(17.8 food per 60~s on 12 seeds) and needs no memory. The ego-centered policy is trained with
+cross-entropy on these labels for 5000 steps. DAgger~\cite{dagger} follows: in each round the
+policy plays 100 full episodes, the expert labels every frame the policy visits, and training
+continues on all data. One frame is stored per cell move. Each batch is mirrored, flipped or
+transposed at random with the labels turned accordingly, since the game has the eight symmetries
+of the square. For PPO fine-tuning the actor and the critic start from the cloned network, and
+only the critic is trained for the first 200{,}000 steps.
+
+\subsection{Latent world model and planning}
+The world model advances once per cell move, with the direction of the move as the action. The
+ego-centered encoder maps a frame to a latent vector $z\in\mathbb{R}^{256}$. An MLP predicts the
+next latent from $z$ and the move. It is trained to match the encoding of the real next frames
+over eight moves, without a decoder. SIGReg~\cite{lejepa} with weight 0.1 keeps the latents from
+collapsing, as in LeWorldModel~\cite{lewm}. Following TD-MPC2~\cite{tdmpc2}, heads on the latent
+predict the food eaten on the last move, whether each of the four next moves ends the game, the
+discounted return and the expert move. The training data are 200 episodes (109{,}510 cell moves)
+played by the cloned policy with a random move at 0\%, 5\% or 10\% of the cells.
+
+At each cell move a tree search expands the three moves that do not reverse, six moves deep, and
+backs up
+\begin{equation}
+Q=-p_\text{death}+(1-p_\text{death})\bigl(p_\text{food}+\gamma\max_{a'}Q'\bigr)
+\end{equation}
+with the value head at the leaves. The cloned policy chooses the move unless the search rates
+another move higher by a margin.
+
+\section{Experimental setup}
+All methods are evaluated on the same 50 held-out maze seeds (10000 to 10049) under two protocols:
+the default start (length 5), and a random safe start with a length drawn uniformly from 5 to 40
+(mean 19.8 on these seeds). This gives 100 episodes per method and training seed. The most
+probable action is taken at 60~Hz. Tables report food per episode as default / random start.
+Training seeds 0, 1 and 2 are reported.
+
+Software: Python 3.12.12, PyTorch 2.15.0, Stable-Baselines3 2.9.2, Gymnasium 1.4.0 on macOS 26.6.
+Hardware: one MacBook Pro with Apple silicon, training on the MPS device \todo{chip and memory}.
+Training 3M steps takes 30 to 105 minutes for the frame-stack network and 73 to 183 minutes for
+the ego-centered network. Cloning with 16 DAgger rounds takes about 105 minutes \todo{confirm from the log}.
+\todo{time of perception pretraining, measured separately}
+
+\section{Results}
+\subsection{Required comparison}
+
+\begin{table*}[t]\centering\small
+\caption{Held-out evaluation, 50 episodes per protocol. Entries are default start / random start. The return is the sum of the environment rewards. Each available training seed is listed.}\label{tab:main}
+\begin{tabular}{llcccc}\toprule
+Method & Seed & Food per episode & Return & Survival (s) & Reaching 60 s\\\midrule
+Random actions & & 0.00 / 0.00 & $-1.00$ / $-1.00$ & 1.0 / 0.8 & 0 of 100\\\midrule
+\multicolumn{6}{l}{\emph{Frame-stack network, PPO from random weights}}\\
+Raw RGB & 1 & 0.00 / 0.00 & $-1.00$ / $-1.00$ & 7.0 / 4.0 & 0 of 100\\
+Raw RGB & 2 & 0.00 / 0.00 & $-1.00$ / $-1.00$ & 6.8 / 5.4 & 0 of 100\\
+RBF & 0 & 0.00 / 0.00 & $-1.00$ / $-1.00$ & 8.2 / 5.5 & 0 of 100\\
+RBF & 1 & 0.00 / 0.02 & $-1.00$ / $-0.98$ & 7.7 / 5.8 & 0 of 100\\
+RBF & 2 & 0.00 / 0.00 & $-1.00$ / $-1.00$ & 6.3 / 5.1 & 0 of 100\\
+RBF + perception pretraining & 0 & 0.00 / 0.00 & $-1.00$ / $-1.00$ & 6.3 / 5.6 & 0 of 100\\\midrule
+\multicolumn{6}{l}{\emph{Ego-centered network, PPO from random weights}}\\
+Raw RGB & 0 & 0.00 / 0.02 & $-0.02$ / $-0.24$ & 58.9 / 48.9 & 86 of 100\\
+RBF & 0 & 0.00 / 0.02 & $-0.40$ / $-0.74$ & 45.9 / 28.4 & 42 of 100\\
+RBF & 1 & 0.04 / 0.04 & $-0.02$ / $-0.58$ & 58.1 / 32.7 & 66 of 100\\
+RBF & 2 & 0.02 / 0.04 & $-0.28$ / $-0.36$ & 46.6 / 41.8 & 65 of 100\\
+RBF + perception pretraining & 0 & 0.04 / 0.02 & $-0.02$ / $-0.28$ & 57.0 / 46.4 & 82 of 100\\
+RBF + perception pretraining & 1 & 0.06 / 0.02 & $0.04$ / $-0.34$ & 58.9 / 47.5 & 81 of 100\\
+RBF + perception pretraining & 2 & 0.00 / 0.02 & $-0.02$ / $-0.32$ & 58.9 / 45.1 & 82 of 100\\\midrule
+\multicolumn{6}{l}{\emph{Ego-centered network, imitation}}\\
+Cloning + DAgger & 0 & $11.38\pm4.08$ / $11.20\pm3.95$ & 10.88 / 10.74 & 50.0 / 50.7 & 52 of 100\\
+Cloning + DAgger & 1 & $10.88\pm3.77$ / $11.38\pm4.03$ & 10.36 / 10.96 & 49.6 / 51.8 & 53 of 100\\
+Cloning + DAgger & 2 & $11.70\pm3.72$ / $10.50\pm3.60$ & 11.40 / 10.16 & 55.0 / 53.2 & 68 of 100\\
+Cloning + DAgger, then PPO & 0 & $10.96\pm3.93$ / $10.52\pm3.75$ & 10.48 / 9.96 & 50.6 / 48.8 & 48 of 100\\
+Cloning + DAgger, then PPO & 1 & $9.80\pm4.58$ / $10.12\pm4.43$ & 9.18 / 9.56 & 45.3 / 47.7 & 41 of 100\\\midrule
+Scripted expert (simulator access, 12 seeds) & & 17.8 & & & \\\bottomrule
+\end{tabular}
+\end{table*}
+
+Table~\ref{tab:main} gives the comparison. \todo{frame-stack raw RGB seed 0 at 3M steps, and seed 2 of the fine-tuned policy} Over the three training seeds the cloned policy reaches $11.32\pm0.41$ food from the default start and $11.03\pm0.46$ from the random start (mean and standard deviation over seeds).
+
+\textbf{PPO from random weights does not learn to eat.} No run exceeds 0.06 food per episode.
+The frame-stack agents survive 4 to 8~s on average. The ego-centered agents learn to survive, up to the full
+60~s in 86 of 100 episodes, and stay away from the food. A frame-stack run continued to 21.5M
+steps ate 203 food in 30{,}657 training episodes with no upward trend.
+
+\textbf{RBF expansion.} With PPO from random weights the food score is zero with and without the
+expansion, so the comparison is decided by survival, where raw RGB is ahead in the one seed
+available (58.9~s against 45.9~s). With imitation the expansion helps: in an earlier pipeline with
+6 DAgger rounds the RBF policy reached 5.02 / 4.48 food (50 episodes) against 3.65 / 2.95 for raw
+RGB (20 episodes), and after PPO 5.58 / 4.76 against 4.48 / 4.22 (50 episodes each). A frame has
+five colors, so the expansion acts as a fixed 32-dimensional color embedding.
+
+\textbf{Perception pretraining.} Pretraining raises survival of the ego-centered agent in all three
+seeds (random start: 28.4~s to 46.4~s, 32.7~s to 47.5~s and 41.8~s to 45.1~s) and leaves the food score at zero.
+The agent sees the board better and still does not find the food.
+
+\subsection{Perception metrics}
+
+\begin{table}[t]\centering\small
+\caption{Perception on the test split after 5000 steps (seed 0). The trivial predictor returns the mean or the most frequent class.}\label{tab:perc}
+\resizebox{\columnwidth}{!}{\begin{tabular}{lccc}\toprule
+ & Trivial & Frame stack & Ego-centered\\\midrule
+Head error (cells) & 16.3 & 17.2$^\ast$ & 2.9\\
+Direction accuracy & 0.358 & 0.358$^\ast$ & 0.924\\
+Speed error (cells/s) & 2.01 & 1.97$^\ast$ & 1.32\\
+Acceleration error (cells/s$^2$) & 1.89 & 1.18$^\ast$ & 1.24\\
+Recall, wall collision & 0 & 0 & 0.71\\
+Recall, body collision & 0 & 0 & 0.00\\
+Recall, boundary collision & 0 & 0 & 0.92\\
+Recall, no collision & 1 & 1 & 0.99\\\bottomrule
+\multicolumn{4}{p{0.95\columnwidth}}{\footnotesize $^\ast$ after 500 steps. A 5000-step run with squared-error losses gave the same constant outputs. Smooth L1 predicts the median, which explains the acceleration entry.}
+\end{tabular}}
+\end{table}
+
+Table~\ref{tab:perc} lists the perception errors. \todo{collision precision per class}
+The frame-stack encoder predicts constants for every label although 23\% of its features are
+active. The head is one white pixel in 6400, and a convolutional network with a global linear
+readout is known to map such a pixel to coordinates poorly~\cite{coordconv}. The ego-centered
+network locates the head by construction and learns head position and direction within 500
+steps. Seeds 1 and 2 give head errors of 3.4 and 3.1 cells and direction accuracies of 0.926 and 0.925. Body
+collisions within three steps are never predicted. The training set holds 206 of them. Speed and
+acceleration are estimated from a single frame, which limits their accuracy.
+
+\subsection{Why PPO does not reach the food}
+Three explanations were tested with the ego-centered RBF agent (Table~\ref{tab:ablate}).
+Acting once every four steps (action repeat, with $\gamma$ adjusted to the same horizon in game
+time) raises survival and not food. Scaling the shaping term by 4 and by 16 lowers survival and
+leaves food at zero. Perception pretraining was covered above. In all cases the agent settles on
+a policy that avoids collisions, and the shaped reward for approaching the food does not
+outweigh the risk of moving fast near walls early in training.
+
+\begin{table}[t]\centering\small
+\caption{PPO from random weights, ego-centered RBF network, seed 0.}\label{tab:ablate}
+\begin{tabular}{lcc}\toprule
+Change & Food & Survival (s)\\\midrule
+None & 0.00 / 0.02 & 45.9 / 28.4\\
+Action repeat 4 & 0.04 / 0.06 & 60.0 / 56.0\\
+Shaping $\times4$ & 0.00 / 0.02 & 23.0 / 10.7\\
+Shaping $\times16$ & 0.04 / 0.00 & 23.4 / 9.0\\\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Imitation}
+
+\begin{table}[t]\centering\small
+\caption{Steps of the imitation pipeline (seed 0). The first two rows use 20 episodes per protocol, the others 50.}\label{tab:imit}
+\begin{tabular}{lc}\toprule
+Policy & Food\\\midrule
+Cloning only & 2.00 / 1.95\\
++ 8 DAgger rounds, full episodes & 5.85 / 5.00\\
++ symmetry augmentation & 8.82 / 8.60\\
++ 16 rounds (far view pooled by 8) & 10.58 / 11.24\\
++ far view pooled by 4 (8 rounds) & 10.18 / 10.06\\
++ both & 11.38 / 11.20\\\bottomrule
+\end{tabular}
+\end{table}
+
+Table~\ref{tab:imit} shows the steps. Without symmetry augmentation the policy disagrees with the
+expert on 21\% to 25\% of the frames it visits in every one of 8 rounds, while the training loss
+falls to 0.01. With augmentation the disagreement falls from 0.21 to 0.12 over 16 rounds. A
+far view at full detail without augmentation memorizes the training mazes (validation accuracy
+0.64 against 0.93 with pooling). With augmentation the finer view generalizes.
+
+Action repeat lowers the score of the imitation pipeline (4.90 / 4.62 against 6.26 / 6.08 at 60~Hz, both fine-tuned from the
+same cloned policy) and doubles the wall collisions, so 60~Hz control is kept.
+
+\textbf{PPO fine-tuning.} At a learning rate of $10^{-5}$ the policy changes little
+(approximate KL of $5\times10^{-4}$ per update) and the score stays close to that of the cloned
+policy in seed 0 and falls by about one food in seed 1 (Table~\ref{tab:main}). Larger rates lower it: $7.52$ / $8.12$ at $5\times10^{-5}$ and $5.88$ / $5.66$ at
+$10^{-4}$. During training the actions are sampled and the agent eats about 6 food per episode,
+against 11 with the most probable action.
+
+\subsection{Failure analysis}
+The best policy was run on 60 further seeds next to the expert. It ends 26 of 30 deaths in its own
+body at a mean length of 228 cells. Disagreement with the expert is 6.8\% when the food is inside
+the local view and 12.5\% outside, and rises with snake length from 3.6\% below 26 cells to 14.5\%
+above 105 cells. In 46\% of the body collisions the policy had agreed with the expert on each of
+the last 30 steps. The expert plans a shortest path to the food and does not check that the
+region it enters has room for the snake. These deaths are a limit of the expert, which imitation
+copies. On the held-out seeds 38 of 48 collisions are body collisions and 10 are wall
+collisions.
+
+\subsection{World models}
+\textbf{Models at 60~Hz.} A recurrent model with a vector latent collapsed to predicting the
+background. A ConvGRU with a $10\times10$ latent map, trained to predict 24 steps without
+frames, keeps walls and food in place. With reconstruction it places the head pixel in 86\% of
+frames one step ahead and 77\% over 24 steps, with the joint-embedding objective in 59\% and 44\%
+(read out by a decoder trained on frozen latents). In imagined rollouts the head spreads over
+several cells: the time of the next cell move depends on a speed the model has to infer.
+
+\textbf{Models per cell move.} Stepping once per cell move removes this uncertainty. A spatial
+model ($20\times20$ latent map) overfits the 200 training mazes, and its collision head reaches
+a recall below 0.3 on validation data. The latent model on the ego-centered encoder
+(Table~\ref{tab:wm}) predicts held-out futures: the collision head keeps a recall of 0.79 on
+latents imagined eight moves ahead, and the error of the imagined latent stays below the error
+of copying the current latent.
+
+\begin{table}[t]\centering\small
+\caption{Latent world model on validation episodes.}\label{tab:wm}
+\begin{tabular}{lccc}\toprule
+ & Real & 1 move & 8 moves\\
+ & frame & ahead & ahead\\\midrule
+Collision recall & 0.98 & 0.86 & 0.79\\
+Collision precision & 0.99 & 0.96 & 0.81\\
+Expert-move accuracy & 0.91 & 0.89 & 0.84\\
+Latent error, model & & 0.29 & 0.50\\
+Latent error, copy & & 0.44 & 1.50\\\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{table}[t]\centering\small
+\caption{Planning with the latent world model, search depth 6.}\label{tab:plan}
+\resizebox{\columnwidth}{!}{\begin{tabular}{lcc}\toprule
+Agent & Food & Body deaths\\\midrule
+Cloned policy & 11.38 / 11.20 & 38\\
+Search alone & 1.20 / 0.94 & 54\\
+Policy, search overrides (margin 0.1) & 6.78 / 6.28 & 43\\
+Policy, search avoids death only & 11.54 / 11.28 & 43\\\bottomrule
+\end{tabular}}
+\end{table}
+
+\textbf{Planning.} Table~\ref{tab:plan} gives the results. The search alone survives and rarely
+eats: food more than six moves away enters only through the value head, and its error (0.23) is
+larger than the differences between moves. When the search may override the policy on value, it
+changes 7\% of the moves and lowers the score. When food and value are removed from the backup,
+so that the search only avoids predicted collisions, the score equals that of the policy and
+the number of body collisions does not fall. A collision that is six moves away is already
+avoided by the policy. The enclosures that end long snakes close later than six moves.
+
+\section{Limitations and cost}
+The best agent reaches 64\% of the food score of the scripted expert. Its performance comes from
+imitation of a player with simulator access. PPO contributes the baselines and the analysis and
+does not raise the final score. The value estimate of the world model is a Monte Carlo return of
+the cloned policy, and it is not accurate enough to guide a search. A value learned with temporal
+differences on data from the planner, as in TD-MPC2, is the next step. The ego-centered network
+acts on single frames and therefore does not use temporal history. Speed and acceleration
+estimates are correspondingly coarse. The three training seeds agree for every method reported with all of them.
+
+All experiments ran on one laptop. The complete set of final runs for one training seed takes
+about 12 hours.
+
+\section{Conclusion}
+At 60~Hz with sparse food, PPO on pixels learned to survive and did not learn to eat, with raw
+RGB, with RBF features and with perception pretraining. Centering the input on the head made
+perception and survival learnable. Imitation with DAgger and symmetry augmentation produced an
+agent that eats 11 food per minute on unseen mazes. A latent world model with a joint-embedding
+objective predicted collisions several moves ahead on unseen episodes. Planning with it did not
+exceed the policy, because the remaining failures need a longer horizon than the search and a
+better value estimate than the one available.
+
+\begin{thebibliography}{9}\small
+\bibitem{ppo} J. Schulman, F. Wolski, P. Dhariwal, A. Radford and O. Klimov, ``Proximal policy optimization algorithms,'' arXiv:1707.06347, 2017.
+\bibitem{sb3} A. Raffin et al., ``Stable-Baselines3: Reliable reinforcement learning implementations,'' JMLR, 2021.
+\bibitem{rff} A. Rahimi and B. Recht, ``Random features for large-scale kernel machines,'' NeurIPS, 2007.
+\bibitem{dagger} S. Ross, G. Gordon and D. Bagnell, ``A reduction of imitation learning and structured prediction to no-regret online learning,'' AISTATS, 2011.
+\bibitem{shaping} A. Ng, D. Harada and S. Russell, ``Policy invariance under reward transformations,'' ICML, 1999.
+\bibitem{coordconv} R. Liu et al., ``An intriguing failing of convolutional neural networks and the CoordConv solution,'' NeurIPS, 2018.
+\bibitem{tdmpc2} N. Hansen, H. Su and X. Wang, ``TD-MPC2: Scalable, robust world models for continuous control,'' ICLR, 2024.
+\bibitem{lejepa} R. Balestriero and Y. LeCun, ``LeJEPA: Provable and scalable self-supervised learning without the heuristics,'' arXiv, 2025.
+\bibitem{lewm} L. Maes, Q. Le Lidec, D. Scieur, Y. LeCun and R. Balestriero, ``LeWorldModel: Stable end-to-end joint-embedding predictive architecture from pixels,'' arXiv:2603.19312, 2026.
+\end{thebibliography}
+
+\end{document}
