@@ -108,7 +108,7 @@ Entropy coefficient & 0.01 & 0.01 & 0\\\bottomrule
 A scripted expert with simulator access follows a shortest free path to the food (breadth-first
 search, replanned at every cell move). Its label for a frame is the direction to hold. The game
 ignores a press along the motion, so pressing this direction at every step plays like the expert
-(17.8 food per 60~s on 12 seeds) and needs no memory. The ego-centered policy is trained with
+(18.3 and 18.4 food per episode on the held-out seeds) and needs no memory. The ego-centered policy is trained with
 cross-entropy on these labels for 5000 steps. DAgger~\cite{dagger} follows: in each round the
 policy plays 100 full episodes, the expert labels every frame the policy visits, and training
 continues on all data. One frame is stored per cell move. Each batch is mirrored, flipped or
@@ -175,12 +175,20 @@ Cloning + DAgger & 0 & $11.38\pm4.08$ / $11.20\pm3.95$ & 10.88 / 10.74 & 50.0 / 
 Cloning + DAgger & 1 & $10.88\pm3.77$ / $11.38\pm4.03$ & 10.36 / 10.96 & 49.6 / 51.8 & 53 of 100\\
 Cloning + DAgger & 2 & $11.70\pm3.72$ / $10.50\pm3.60$ & 11.40 / 10.16 & 55.0 / 53.2 & 68 of 100\\
 Cloning + DAgger, then PPO & 0 & $10.96\pm3.93$ / $10.52\pm3.75$ & 10.48 / 9.96 & 50.6 / 48.8 & 48 of 100\\
-Cloning + DAgger, then PPO & 1 & $9.80\pm4.58$ / $10.12\pm4.43$ & 9.18 / 9.56 & 45.3 / 47.7 & 41 of 100\\\midrule
-Scripted expert (simulator access, 12 seeds) & & 17.8 & & & \\\bottomrule
+Cloning + DAgger, then PPO & 1 & $9.80\pm4.58$ / $10.12\pm4.43$ & 9.18 / 9.56 & 45.3 / 47.7 & 41 of 100\\
+Cloning + DAgger, then PPO & 2 & $10.00\pm4.11$ / $10.26\pm4.16$ & 9.46 / 9.80 & 50.7 / 52.2 & 50 of 100\\\midrule
+Scripted expert (simulator access) & & $18.30\pm5.16$ / $18.44\pm4.68$ & 18.00 / 18.04 & 55.9 / 55.6 & 65 of 100\\\bottomrule
 \end{tabular}
 \end{table*}
 
-Table~\ref{tab:main} gives the comparison. \todo{frame-stack raw RGB seed 0 at 3M steps, and seed 2 of the fine-tuned policy} Over the three training seeds the cloned policy reaches $11.32\pm0.41$ food from the default start and $11.03\pm0.46$ from the random start (mean and standard deviation over seeds).
+Table~\ref{tab:main} gives the comparison. \todo{frame-stack raw RGB seed 0 at 3M steps} Over the three training seeds the cloned policy reaches $11.32\pm0.41$ food from the default start and $11.03\pm0.46$ from the random start (mean and standard deviation over seeds).
+
+\begin{figure*}[t]\centering
+\includegraphics[width=\textwidth]{curves.png}
+\caption{Learning curves. Left and middle: PPO from random weights, episode length and food per episode during training (sampled actions, shaped reward not included). Right: food per episode of the cloned policy in each DAgger round. Thin lines are the three training seeds, thick lines their mean.}\label{fig:curves}
+\end{figure*}
+
+Figure~\ref{fig:curves} shows the learning curves.
 
 \textbf{PPO from random weights does not learn to eat.} No run exceeds 0.06 food per episode.
 The frame-stack agents survive 4 to 8~s on average. The ego-centered agents learn to survive, up to the full
@@ -269,8 +277,8 @@ Action repeat lowers the score of the imitation pipeline (4.90 / 4.62 against 6.
 same cloned policy) and doubles the wall collisions, so 60~Hz control is kept.
 
 \textbf{PPO fine-tuning.} At a learning rate of $10^{-5}$ the policy changes little
-(approximate KL of $5\times10^{-4}$ per update) and the score stays close to that of the cloned
-policy in seed 0 and falls by about one food in seed 1 (Table~\ref{tab:main}). Larger rates lower it: $7.52$ / $8.12$ at $5\times10^{-5}$ and $5.88$ / $5.66$ at
+(approximate KL of $5\times10^{-4}$ per update) and the score ends slightly below that of the cloned
+policy in all three seeds: a mean of 10.25 / 10.30 food against 11.32 / 11.03 (Table~\ref{tab:main}). Larger rates lower it: $7.52$ / $8.12$ at $5\times10^{-5}$ and $5.88$ / $5.66$ at
 $10^{-4}$. During training the actions are sampled and the agent eats about 6 food per episode,
 against 11 with the most probable action.
 
@@ -332,7 +340,7 @@ the number of body collisions does not fall. A collision that is six moves away 
 avoided by the policy. The enclosures that end long snakes close later than six moves.
 
 \section{Limitations and cost}
-The best agent reaches 64\% of the food score of the scripted expert. Its performance comes from
+The best agent reaches 61\% of the food score of the scripted expert. Its performance comes from
 imitation of a player with simulator access. PPO contributes the baselines and the analysis and
 does not raise the final score. The value estimate of the world model is a Monte Carlo return of
 the cloned policy, and it is not accurate enough to guide a search. A value learned with temporal
