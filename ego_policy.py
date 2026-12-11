@@ -41,14 +41,32 @@ def ego_views(frames):
     return views
 
 
+class ResBlock(nn.Module):
+    """Residual conv block with GroupNorm (batch-size independent for RL and eval)."""
+
+    def __init__(self, channels):
+        super().__init__()
+        self.block = nn.Sequential(
+            nn.Conv2d(channels, channels, 3, padding=1),
+            nn.GroupNorm(8, channels),
+            nn.ReLU(),
+            nn.Conv2d(channels, channels, 3, padding=1),
+            nn.GroupNorm(8, channels),
+        )
+
+    def forward(self, x):
+        return F.relu(x + self.block(x))
+
+
 class EgoPolicy(nn.Module):
     """Actor and critic on single or stacked frames. use_rbf=False feeds normalized RGB instead of RBF features."""
 
-    def __init__(self, use_rbf=True, pool=POOL, n_stack=1, pre_pool=False):
+    def __init__(self, use_rbf=True, pool=POOL, n_stack=1, pre_pool=False, arch="cnn"):
         super().__init__()
         self.pool = pool
         self.n_stack = n_stack
         self.pre_pool = pre_pool
+        self.arch = arch
         self.register_buffer("palette", torch.tensor(PALETTE, dtype=torch.float32) / 255)
         self.rbf = RBF() if use_rbf else None
         base_channels = self.rbf.out_channels if use_rbf else 3
@@ -58,19 +76,47 @@ class EgoPolicy(nn.Module):
             # Learned non-negative color projection before max-pooling so single-pixel food is not masked
             self.far_proj = nn.Linear(base_channels, far_base)
         far_channels = far_base * n_stack
-        self.local = nn.Sequential(
-            nn.Conv2d(local_channels, 32, 3, padding=1), nn.ReLU(),
-            nn.Conv2d(32, 32, 3, stride=2, padding=1), nn.ReLU(),  # 16x16
-            nn.Conv2d(32, 64, 3, stride=2, padding=1), nn.ReLU(),  # 8x8
-            nn.Flatten())
-        far, width = [nn.Conv2d(far_channels, 32, 3, padding=1), nn.ReLU()], 32
-        for _ in range(int(math.log2(2 * FAR // pool // 10))):  # strided convolutions down to 10x10
-            far += [nn.Conv2d(width, 64, 3, stride=2, padding=1), nn.ReLU()]
-            width = 64
-        self.far = nn.Sequential(*far, nn.Flatten())
-        self.trunk = nn.Sequential(nn.Linear(64 * 8 * 8 + 64 * 10 * 10, 256), nn.ReLU())
-        self.actor = nn.Linear(256, 5)
-        self.critic = nn.Linear(256, 1)
+
+        if arch == "resnet":
+            self.features_dim = 512
+            self.local = nn.Sequential(
+                nn.Conv2d(local_channels, 64, 3, padding=1), nn.GroupNorm(8, 64), nn.ReLU(),
+                ResBlock(64),
+                nn.Conv2d(64, 64, 3, stride=2, padding=1), nn.GroupNorm(8, 64), nn.ReLU(),  # 16x16
+                ResBlock(64),
+                nn.Conv2d(64, 96, 3, stride=2, padding=1), nn.GroupNorm(8, 96), nn.ReLU(),  # 8x8
+                ResBlock(96),
+                nn.Conv2d(96, 32, 1), nn.ReLU(),
+                nn.Flatten())
+            far = [nn.Conv2d(far_channels, 48, 3, padding=1), nn.GroupNorm(8, 48), nn.ReLU(), ResBlock(48)]
+            width = 48
+            n_down = int(math.log2(2 * FAR // pool // 10))  # strided convolutions down to 10x10
+            for i in range(n_down):
+                nxt = 96 if i == n_down - 1 else 64
+                far += [nn.Conv2d(width, nxt, 3, stride=2, padding=1), nn.GroupNorm(8, nxt), nn.ReLU(), ResBlock(nxt)]
+                width = nxt
+            far += [nn.Conv2d(width, 32, 1), nn.ReLU()]
+            self.far = nn.Sequential(*far, nn.Flatten())
+            self.trunk = nn.Sequential(
+                nn.Linear(32 * 8 * 8 + 32 * 10 * 10, self.features_dim),
+                nn.LayerNorm(self.features_dim),
+                nn.ReLU())
+        else:
+            self.features_dim = 256
+            self.local = nn.Sequential(
+                nn.Conv2d(local_channels, 32, 3, padding=1), nn.ReLU(),
+                nn.Conv2d(32, 32, 3, stride=2, padding=1), nn.ReLU(),  # 16x16
+                nn.Conv2d(32, 64, 3, stride=2, padding=1), nn.ReLU(),  # 8x8
+                nn.Flatten())
+            far, width = [nn.Conv2d(far_channels, 32, 3, padding=1), nn.ReLU()], 32
+            for _ in range(int(math.log2(2 * FAR // pool // 10))):  # strided convolutions down to 10x10
+                far += [nn.Conv2d(width, 64, 3, stride=2, padding=1), nn.ReLU()]
+                width = 64
+            self.far = nn.Sequential(*far, nn.Flatten())
+            self.trunk = nn.Sequential(nn.Linear(64 * 8 * 8 + 64 * 10 * 10, self.features_dim), nn.ReLU())
+
+        self.actor = nn.Linear(self.features_dim, 5)
+        self.critic = nn.Linear(self.features_dim, 1)
 
     def features(self, frames):
         # A frame has five colors, so the RBF features of its pixels are a lookup in a 5-row table

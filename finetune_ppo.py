@@ -26,9 +26,10 @@ SCRATCH_KWARGS = dict(PPO_KWARGS, learning_rate=2.5e-4, clip_range=0.2, ent_coef
 class EgoExtractor(BaseFeaturesExtractor):
     """The body of EgoPolicy as an SB3 feature extractor. Input: RGB frames (B, 3, 80, 80), values 0-255."""
 
-    def __init__(self, observation_space, use_rbf, pool=POOL):
-        super().__init__(observation_space, features_dim=256)
-        self.net = EgoPolicy(use_rbf, pool)
+    def __init__(self, observation_space, use_rbf, pool=POOL, arch="cnn"):
+        net = EgoPolicy(use_rbf, pool, arch=arch)
+        super().__init__(observation_space, features_dim=net.features_dim)
+        self.net = net
         self.register_buffer("colors", torch.tensor(PALETTE, dtype=torch.float32))
 
     def forward(self, obs):
