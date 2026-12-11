@@ -294,7 +294,7 @@ Priority (2026-12-03): close the gap to the expert first, world models after. Se
 
 Notes on E52 to E56:
 - E52 completes the 3-seed frame-stack raw RGB baseline at 3M steps.
-- E53 is the first PPO run to improve over the cloned E42 policy (12.24 / 11.58 vs 11.38 / 11.20 for E42 and 10.96 / 10.52 for 60 Hz PPO E43), reducing body deaths from 38 to 25 and raising timeouts from 52 to 57 of 100. Sampled training food reached 7.7 to 8.5 against ~5.7 for 60 Hz PPO.
+- E53 (seed 0) is above the cloned E42 policy on this seed. Over three seeds it is not (see the notes on E57 to E61 and the corrections below). E53 is the first PPO run to end above the cloned E42 policy on a single seed (12.24 / 11.58 vs 11.38 / 11.20 for E42 and 10.96 / 10.52 for 60 Hz PPO E43), reducing body deaths from 38 to 25 and raising timeouts from 52 to 57 of 100. Sampled training food reached 7.7 to 8.5 against ~5.7 for 60 Hz PPO.
 - E54 confirms that even at the cell-move decision rate with shaping, PPO from scratch converges to the survival local optimum (91 of 100 episodes reach 60 s without eating).
 - E55 raises wall collision recall from 0.71 to 0.857 and boundary recall from 0.92 to 1.000, and adds per-class precision and pretraining time (27.7 min). Speed and acceleration errors change little because 4 consecutive 60 Hz frames span 0.067 s, which is shorter than one cell move at normal speeds.
 - E56 trailed E42 at DAgger round 1 (2.66 food, 0.269 disagreement vs 3.05 and 0.212), so a full 16-round pre-pool run was skipped.
@@ -315,4 +315,44 @@ Notes on E57 to E61:
 - E57 to E59: Adding KL prior regularization to tree search recovers ~3 food over unconstrained search (9.68 / 9.30 vs 6.78 / 6.28 in E49) and cuts body deaths from 43 to 30, though 6-move latent rollouts still trail E42 alone (11.38 / 11.20).
 - E53, E60, E61 (3 seeds of cell-move KL-PPO): Mean across seeds is 10.96 ± 0.95 / 10.97 ± 0.72 food (return 10.40 / 10.51, survival 48.9 s / 50.8 s) in ~36.6 min per seed, against 10.25 ± 0.51 / 10.30 ± 0.17 for 60 Hz PPO (145 min per seed) and 11.32 ± 0.34 / 11.03 ± 0.38 for the cloned policies. Cell-move KL-PPO beats 60 Hz PPO across seeds (+0.71 / +0.67 food, 4x faster), beats the cloned policy on seed 0 default and random (12.24 / 11.58 vs 11.38 / 11.20) and seed 2 random (11.38 vs 10.50), and matches the cloned 3-seed random-start mean within noise.
 
+## Corrections and three-seed reading of E53 to E61 (2026-12-10)
 
+- Cell-move PPO on the cloned policy, three seeds (E53, E60, E61): 10.96 ± 1.17 / 10.97 ± 0.88 food. Cloned policy: 11.32 ± 0.41 / 11.03 ± 0.46. 60 Hz PPO: 10.25 ± 0.62 / 10.30 ± 0.20. Standard deviations over seeds with n − 1 (the summary table in `report/new_results.md` divides by n, which gives 1.17 → 0.95, 0.41 → 0.34).
+- Per seed against the cloned policy: seed 0 +0.86 / +0.38, seed 1 −0.92 / −1.42, seed 2 −1.02 / +0.88. Cell-move PPO keeps the cloned policy's level and does not raise it on average. The training curve is flat after the first 30k moves.
+- Against 60 Hz PPO it is higher in 5 of 6 seed and protocol pairs (seed 1 random start is lower, 9.96 against 10.12), at about a quarter of the training time (36 to 37 min against 117 to 146 min).
+- Effective GAE horizon of cell-move PPO: 1 / (1 − 0.985 × 0.95) ≈ 15 cell moves.
+- E56: the matching baseline is the 4x4-pooled cloning run (E41), which had 3.34 food and 0.202 disagreement in DAgger round 1 and 5.21 and 0.203 in round 2. E56 had 4.89 and 0.202 in round 2, so the pre-pool projection is about equal, not worse.
+- Running at the time of writing (`run_overnight.sh`): cell-move PPO for 1.5M moves (kl 0.02, lr 3e-5) on seed 0, then cloning with a space-aware teacher (`safe_teacher.py`) and cell-move PPO on it.
+- Report: `report/report.docx`, `.tex` and `.pdf` contain all results up to E61. `report/report_additions.md` (other agent) is superseded by them.
+
+## Overnight runs: 1.5M cell-move PPO and SafeTeacher pipeline (2026-12-10, branch `improvements`)
+
+50 held-out episodes per protocol (seeds 10000 to 10049), default / random start, 60 Hz physics. Log: `overnight_run.log`.
+
+| ID | Method | Setup | Food | Return | Survival (s) | Timeouts | Deaths (body / wall / boundary) | Files |
+|---|---|---|---|---|---|---|---|---|
+| E62 | Space-aware scripted expert (`safe_teacher.py`) | Flood-fill + virtual-snake tail-reachability safety check + straight-line BFS tie-breaking (CPU, 251.1 s) | 18.26 ± 4.46 / 18.68 ± 3.83 | 18.14 / 18.58 | 57.9 / 59.5 | 89 of 100 | 11 / 0 / 0 | `results/safe_expert.csv` |
+| E63 | Longer cell-move KL-PPO on E42, seed 0 (`cell_ppo.py`) | 1.5M cell moves, 111.6 min, kl_coef 0.02, lr 3e-5, warmup 40k, env reward only | 11.20 ± 3.45 / 11.30 ± 3.69 | 10.82 / 10.90 | 52.3 / 52.3 | 61 of 100 | 28 / 8 / 3 | `runs/cell_ppo_ego_rbf_sym_pool4_kl0.02_lr3e-05_1500k_seed0`, `results/cell_ppo_ego_rbf_sym_pool4_kl0.02_lr3e-05_1500k_seed0.csv` |
+| E64 | Cloning + 16 DAgger on `SafeTeacher` (`clone.py --safe-teacher`), seed 0 | Symmetry, pool 4, 16 DAgger rounds (1,215,016 frames total) | 11.38 ± 3.55 / 10.48 ± 3.74 | 10.94 / 10.06 | 52.9 / 50.5 | 57 of 100 | 35 / 5 / 3 | `runs/clone_rbf_sym_pool4_safe`, `results/clone_rbf_sym_pool4_safe.csv` |
+| E65 | Cell-move KL-PPO on `SafeTeacher` clone (`cell_ppo.py --safe-teacher`), seed 0 | 500k cell moves, 36.7 min, kl_coef 0.05, lr 5e-5, warmup 40k, env reward only | 11.68 ± 3.34 / 11.90 ± 3.32 | 11.28 / 11.48 | 53.0 / 52.4 | 59 of 100 | 34 / 7 / 0 | `runs/cell_ppo_ego_rbf_sym_pool4_safe_seed0`, `results/cell_ppo_ego_rbf_sym_pool4_safe_seed0.csv` |
+
+Notes on E62 to E65:
+- E62 (`SafeTeacher`) cuts expert deaths from 35 of 100 (33 body, 2 wall) down to 11 of 100 (11 body, 0 wall) and raises 60 s timeouts from 65 to 89 of 100.
+- E63 confirms that running cell-move KL-PPO 3x longer with a looser KL penalty (0.02) improves survival (61 of 100 timeouts, 39 total deaths vs 48 in E42) without exceeding the 500k kl=0.05 seed-0 food peak (12.24 / 11.58).
+- E64 and E65 show that `SafeTeacher` cloning plateaus at 11.38 / 10.48 with the shallow 3-layer `EgoPolicy` (4x4 far-view pooling), and cell-move KL-PPO on top lifts it by +0.30 / +1.42 food to 11.68 / 11.90 (highest random-start score so far, 0 boundary deaths).
+
+## Overnight runs: 1.5M cell-move PPO and SafeTeacher pipeline (2026-12-10, branch `improvements`)
+
+50 held-out episodes per protocol (seeds 10000 to 10049), default / random start, 60 Hz physics. Log: `overnight_run.log`.
+
+| ID | Method | Setup | Food | Return | Survival (s) | Timeouts | Deaths (body / wall / boundary) | Files |
+|---|---|---|---|---|---|---|---|---|
+| E62 | Space-aware scripted expert (`safe_teacher.py`) | Flood-fill + virtual-snake tail-reachability safety check + straight-line BFS tie-breaking (CPU, 251.1 s) | 18.26 ± 4.46 / 18.68 ± 3.83 | 18.14 / 18.58 | 57.9 / 59.5 | 89 of 100 | 11 / 0 / 0 | `results/safe_expert.csv` |
+| E63 | Longer cell-move KL-PPO on E42, seed 0 (`cell_ppo.py`) | 1.5M cell moves, 111.6 min, kl_coef 0.02, lr 3e-5, warmup 40k, env reward only | 11.20 ± 3.45 / 11.30 ± 3.69 | 10.82 / 10.90 | 52.3 / 52.3 | 61 of 100 | 28 / 8 / 3 | `runs/cell_ppo_ego_rbf_sym_pool4_kl0.02_lr3e-05_1500k_seed0`, `results/cell_ppo_ego_rbf_sym_pool4_kl0.02_lr3e-05_1500k_seed0.csv` |
+| E64 | Cloning + 16 DAgger on `SafeTeacher` (`clone.py --safe-teacher`), seed 0 | Symmetry, pool 4, 16 DAgger rounds (1,215,016 frames total) | 11.38 ± 3.55 / 10.48 ± 3.74 | 10.94 / 10.06 | 52.9 / 50.5 | 57 of 100 | 35 / 5 / 3 | `runs/clone_rbf_sym_pool4_safe`, `results/clone_rbf_sym_pool4_safe.csv` |
+| E65 | Cell-move KL-PPO on `SafeTeacher` clone (`cell_ppo.py --safe-teacher`), seed 0 | 500k cell moves, 36.7 min, kl_coef 0.05, lr 5e-5, warmup 40k, env reward only | 11.68 ± 3.34 / 11.90 ± 3.32 | 11.28 / 11.48 | 53.0 / 52.4 | 59 of 100 | 34 / 7 / 0 | `runs/cell_ppo_ego_rbf_sym_pool4_safe_seed0`, `results/cell_ppo_ego_rbf_sym_pool4_safe_seed0.csv` |
+
+Notes on E62 to E65:
+- E62 (`SafeTeacher`) cuts expert deaths from 35 of 100 (33 body, 2 wall) down to 11 of 100 (11 body, 0 wall) and raises 60 s timeouts from 65 to 89 of 100.
+- E63 confirms that running cell-move KL-PPO 3x longer with a looser KL penalty (0.02) improves survival (61 of 100 timeouts, 39 total deaths vs 48 in E42) without exceeding the 500k kl=0.05 seed-0 food peak (12.24 / 11.58).
+- E64 and E65 show that `SafeTeacher` cloning plateaus at 11.38 / 10.48 with the shallow 3-layer `EgoPolicy` (4x4 far-view pooling), and cell-move KL-PPO on top lifts it by +0.30 / +1.42 food to 11.68 / 11.90 (highest random-start score so far, 0 boundary deaths).
