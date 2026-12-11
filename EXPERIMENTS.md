@@ -341,6 +341,32 @@ Notes on E62 to E65:
 - E63 confirms that running cell-move KL-PPO 3x longer with a looser KL penalty (0.02) improves survival (61 of 100 timeouts, 39 total deaths vs 48 in E42) without exceeding the 500k kl=0.05 seed-0 food peak (12.24 / 11.58).
 - E64 and E65 show that `SafeTeacher` cloning plateaus at 11.38 / 10.48 with the shallow 3-layer `EgoPolicy` (4x4 far-view pooling), and cell-move KL-PPO on top lifts it by +0.30 / +1.42 food to 11.68 / 11.90 (highest random-start score so far, 0 boundary deaths).
 
+## EgoResNet (pool=2, SafeTeacher) overnight breakthrough (2026-12-11, branch `improvements`)
+
+50 held-out episodes per protocol (seeds 10000 to 10049), default / random start, 60 Hz physics. Log: `overnight_resnet.log`.
+
+| ID | Method | Setup | Food | Return | Survival (s) | Timeouts | Deaths (body / wall / boundary) | Files |
+|---|---|---|---|---|---|---|---|---|
+| E66 | EgoResNet cloning + 16 DAgger on `SafeTeacher` (`clone.py --arch resnet --pool 2 --safe-teacher`), seed 0 | GroupNorm ResBlocks, 1x1 conv bottlenecks, 512-dim trunk (3.61M params), symmetry, pool 2, AdamW + cosine LR, 6k base + 16x3k steps (1,532,406 frames, final disagreement 0.069) | 14.56 ± 3.21 / 13.12 ± 3.79 | 14.20 / 12.76 | 55.4 / 52.6 | 64 of 100 | 34 / 0 / 2 | `runs/clone_rbf_sym_pool2_resnet_safe`, `results/clone_rbf_sym_pool2_resnet_safe.csv` |
+| E67 | Cell-move KL-PPO on EgoResNet `SafeTeacher` clone (`cell_ppo.py --arch resnet --pool 2 --safe-teacher`), seed 0 | 500k cell moves, 168.4 min, kl_coef 0.05, lr 5e-5, warmup 40k, env reward only | 13.36 ± 3.19 / 14.18 ± 3.56 | 12.76 / 13.94 | 51.7 / 55.9 | 58 of 100 | 40 / 2 / 0 | `runs/cell_ppo_ego_rbf_sym_pool2_resnet_safe_seed0`, `results/cell_ppo_ego_rbf_sym_pool2_resnet_safe_seed0.csv` |
+
+Notes on E66 and E67:
+- E66 sets the highest default-start food score in the project (14.56 ± 3.21, 80% of the scripted BFS expert, +3.18 food over E42) with zero wall collisions across all 100 held-out episodes and 64 of 100 timeouts.
+- E67 sets the highest random-start food score in the project (14.18 ± 3.56, +1.06 over E66 and +2.98 over E42), with 38 of 50 random-start episodes reaching 60 s and zero wall or boundary collisions on random starts.
+
+## EgoResNet (pool=2, SafeTeacher) overnight breakthrough (2026-12-11, branch `improvements`)
+
+50 held-out episodes per protocol (seeds 10000 to 10049), default / random start, 60 Hz physics. Log: `overnight_resnet.log`.
+
+| ID | Method | Setup | Food | Return | Survival (s) | Timeouts | Deaths (body / wall / boundary) | Files |
+|---|---|---|---|---|---|---|---|---|
+| E66 | EgoResNet cloning + 16 DAgger on `SafeTeacher` (`clone.py --arch resnet --pool 2 --safe-teacher`), seed 0 | GroupNorm ResBlocks, 1x1 conv bottlenecks, 512-dim trunk (3.61M params), symmetry, pool 2, AdamW + cosine LR, 6k base + 16x3k steps (1,532,406 frames, final disagreement 0.069) | 14.56 ± 3.21 / 13.12 ± 3.79 | 14.20 / 12.76 | 55.4 / 52.6 | 64 of 100 | 34 / 0 / 2 | `runs/clone_rbf_sym_pool2_resnet_safe`, `results/clone_rbf_sym_pool2_resnet_safe.csv` |
+| E67 | Cell-move KL-PPO on EgoResNet `SafeTeacher` clone (`cell_ppo.py --arch resnet --pool 2 --safe-teacher`), seed 0 | 500k cell moves, 168.4 min, kl_coef 0.05, lr 5e-5, warmup 40k, env reward only | 13.36 ± 3.19 / 14.18 ± 3.56 | 12.76 / 13.94 | 51.7 / 55.9 | 58 of 100 | 40 / 2 / 0 | `runs/cell_ppo_ego_rbf_sym_pool2_resnet_safe_seed0`, `results/cell_ppo_ego_rbf_sym_pool2_resnet_safe_seed0.csv` |
+
+Notes on E66 and E67:
+- E66 sets the highest default-start food score in the project (14.56 ± 3.21, 80% of the scripted BFS expert, +3.18 food over E42) with zero wall collisions across all 100 held-out episodes and 64 of 100 timeouts.
+- E67 sets the highest random-start food score in the project (14.18 ± 3.56, +1.06 over E66 and +2.98 over E42), with 38 of 50 random-start episodes reaching 60 s and zero wall or boundary collisions on random starts.
+
 ## Overnight runs: 1.5M cell-move PPO and SafeTeacher pipeline (2026-12-10, branch `improvements`)
 
 50 held-out episodes per protocol (seeds 10000 to 10049), default / random start, 60 Hz physics. Log: `overnight_run.log`.
