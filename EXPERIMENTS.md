@@ -279,3 +279,40 @@ Priority (2026-12-03): close the gap to the expert first, world models after. Se
 - [ ] PPO on imagined rollouts (time-boxed)
 - [ ] Learning curves, demo clips, final rollout figure
 - [ ] Seeds for the final methods (3M steps each, seeds 0 to 2): frame-stack PPO raw RGB and RBF, ego-centered PPO from scratch, perception then PPO, cloning with symmetry then PPO. Frame-stack raw RGB seed 0 is rerun at 3M so all PPO runs share one budget. The 21.5M run is kept in `runs_v1/ppo_raw_seed0_21M`
+
+## Cell-move PPO and Phase 1-2 updates (2026-12-10, branch `improvements`)
+
+50 held-out episodes per protocol (seeds 10000 to 10049), default / random start, 60 Hz physics.
+
+| ID | Method | Setup | Food | Return | Survival (s) | Timeouts | Deaths (body / wall / boundary) | Files |
+|---|---|---|---|---|---|---|---|---|
+| E52 | Frame-stack PPO, raw RGB, seed 0 | 3M steps at 60 Hz, 31.3 min (matches 3M budget of seeds 1 and 2) | 0.02 ± 0.14 / 0.00 ± 0.00 | -0.98 / -1.00 | 6.3 / 5.5 | 0 of 100 | 0 / 34 / 66 | `runs/ppo_raw_seed0`, `results/ppo_raw_seed0.csv` |
+| E53 | Cell-move KL-anchored PPO on E42, seed 0 (`cell_ppo.py`) | 500k cell moves (~3M env steps), 36.2 min, gamma 0.985, gae_lambda 0.95, lr 5e-5, kl_coef 0.05, warmup 40k, env reward only (no Manhattan shaping) | 12.24 ± 3.64 / 11.58 ± 3.40 | 11.76 / 11.20 | 52.2 / 53.2 | 57 of 100 | 25 / 15 / 3 | `runs/cell_ppo_ego_rbf_sym_pool4_seed0`, `results/cell_ppo_ego_rbf_sym_pool4_seed0.csv` |
+| E54 | Cell-move PPO from scratch, ego RBF, seed 0 (`cell_ppo.py`) | 500k cell moves, 24.8 min, pool 4, cell-move shaping scale 2.0, lr 2.5e-4 | 0.02 ± 0.14 / 0.06 ± 0.24 | -0.02 / -0.08 | 57.9 / 53.3 | 91 of 100 | 3 / 2 / 4 | `runs/cell_ppo_ego_rbf_scratch_pool4_shaping2_seed0`, `results/cell_ppo_ego_rbf_scratch_pool4_shaping2_seed0.csv` |
+| E55 | Temporal ego perception (`perception.py --ego --stack 4 --prepool`), seed 0 | 4 head-aligned frames, learned pre-pool color projection, 5k steps, 27.7 min | Test: head 2.97 cells, direction 0.925, speed 1.31 cells/s, accel 1.24 cells/s^2 | | | | Recall / precision: none 0.989 / 1.000, wall 0.857 / 0.099, body 0.000 / 0.000, boundary 1.000 / 0.261 | `runs/perception_ego_rbf_stack4_prepool` |
+| E56 | Cloning check with pre-pool color projection (`clone.py --prepool`), seed 0 | 2 DAgger rounds, 20 held-out episodes | 5.95 ± 3.29 / 5.50 ± 3.28 | 5.35 / 4.80 | 40.3 / 38.7 | 14 of 40 | 10 / 15 / 1 | `runs/clone_rbf_sym_pool4_prepool` |
+
+Notes on E52 to E56:
+- E52 completes the 3-seed frame-stack raw RGB baseline at 3M steps.
+- E53 is the first PPO run to improve over the cloned E42 policy (12.24 / 11.58 vs 11.38 / 11.20 for E42 and 10.96 / 10.52 for 60 Hz PPO E43), reducing body deaths from 38 to 25 and raising timeouts from 52 to 57 of 100. Sampled training food reached 7.7 to 8.5 against ~5.7 for 60 Hz PPO.
+- E54 confirms that even at the cell-move decision rate with shaping, PPO from scratch converges to the survival local optimum (91 of 100 episodes reach 60 s without eating).
+- E55 raises wall collision recall from 0.71 to 0.857 and boundary recall from 0.92 to 1.000, and adds per-class precision and pretraining time (27.7 min). Speed and acceleration errors change little because 4 consecutive 60 Hz frames span 0.067 s, which is shorter than one cell move at normal speeds.
+- E56 trailed E42 at DAgger round 1 (2.66 food, 0.269 disagreement vs 3.05 and 0.212), so a full 16-round pre-pool run was skipped.
+
+## Phase 3 and Phase 4 updates (2026-12-10, branch `improvements`)
+
+50 held-out episodes per protocol (seeds 10000 to 10049), default / random start, 60 Hz physics.
+
+| ID | Method | Setup | Food | Return | Survival (s) | Timeouts | Deaths (body / wall / boundary) | Files |
+|---|---|---|---|---|---|---|---|---|
+| E57 | Prior-weighted latent WM search (`plan_latent.py`) | Existing `latent_world_model`, depth 6, margin 0.1, prior_weight 0.3 | 9.68 ± 4.60 / 9.30 ± 3.34 | 9.22 / 8.68 | 47.1 / 47.6 | 46 of 100 | 30 / 20 / 4 | `results/plan_latent_world_model_depth6_margin0.1_pw0.3.csv` |
+| E58 | Prior-weighted latent WM search (`plan_latent.py`) | Existing `latent_world_model`, depth 6, margin 0.1, prior_weight 0.6 | 9.08 ± 4.44 / 9.18 ± 3.92 | 8.48 / 8.62 | 43.4 / 45.7 | 42 of 100 | 32 / 20 / 6 | `results/plan_latent_world_model_depth6_margin0.1_pw0.6.csv` |
+| E59 | Clean-value latent WM + prior-weighted search | `latent_world_model.py --clean-value` (10k steps, value on noise=0 only), depth 6, margin 0.1, prior_weight 0.3 | 9.30 ± 4.34 / 9.20 ± 4.40 | 8.70 / 8.72 | 47.5 / 45.9 | 46 of 100 | 37 / 17 / 0 | `runs/latent_world_model_cleanval`, `results/plan_latent_world_model_cleanval_depth6_margin0.1_pw0.3.csv` |
+| E60 | Cell-move KL-anchored PPO on cloned seed 1 (`cell_ppo.py`) | Same settings as E53, 500k cell moves, 36.9 min | 9.96 ± 4.24 / 9.96 ± 3.97 | 9.40 / 9.36 | 46.1 / 46.2 | 42 of 100 | 39 / 18 / 1 | `runs/cell_ppo_ego_rbf_sym_pool4_seed1`, `results/cell_ppo_ego_rbf_sym_pool4_seed1.csv` |
+| E61 | Cell-move KL-anchored PPO on cloned seed 2 (`cell_ppo.py`) | Same settings as E53, 500k cell moves, 36.6 min | 10.68 ± 3.31 / 11.38 ± 3.65 | 10.04 / 10.98 | 48.5 / 53.1 | 48 of 100 | 37 / 11 / 4 | `runs/cell_ppo_ego_rbf_sym_pool4_seed2`, `results/cell_ppo_ego_rbf_sym_pool4_seed2.csv` |
+
+Notes on E57 to E61:
+- E57 to E59: Adding KL prior regularization to tree search recovers ~3 food over unconstrained search (9.68 / 9.30 vs 6.78 / 6.28 in E49) and cuts body deaths from 43 to 30, though 6-move latent rollouts still trail E42 alone (11.38 / 11.20).
+- E53, E60, E61 (3 seeds of cell-move KL-PPO): Mean across seeds is 10.96 ± 0.95 / 10.97 ± 0.72 food (return 10.40 / 10.51, survival 48.9 s / 50.8 s) in ~36.6 min per seed, against 10.25 ± 0.51 / 10.30 ± 0.17 for 60 Hz PPO (145 min per seed) and 11.32 ± 0.34 / 11.03 ± 0.38 for the cloned policies. Cell-move KL-PPO beats 60 Hz PPO across seeds (+0.71 / +0.67 food, 4x faster), beats the cloned policy on seed 0 default and random (12.24 / 11.58 vs 11.38 / 11.20) and seed 2 random (11.38 vs 10.50), and matches the cloned 3-seed random-start mean within noise.
+
+
