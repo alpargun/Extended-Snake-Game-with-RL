@@ -202,13 +202,13 @@ def make_env(gamma, shaping):
     return CellMoveSnake(base, shaping_gamma=gamma if shaping > 0 else None, shaping_scale=shaping)
 
 
-def train(use_rbf, scratch, seed, steps, device, shaping, symmetry, pool, lr, kl_coef, warmup):
+def train(use_rbf, scratch, seed, steps, device, shaping, symmetry, pool, lr, kl_coef, warmup, safe_teacher=False, tag="", arch="cnn"):
     kind = "rbf" if use_rbf else "raw"
-    variant = f"{'_sym' if symmetry else ''}{f'_pool{pool}' if pool != POOL else ''}"
+    variant = f"{'_sym' if symmetry else ''}{f'_pool{pool}' if pool != POOL else ''}{f'_{arch}' if arch != 'cnn' else ''}{'_safe' if safe_teacher else ''}"
     name = f"cell_ppo_ego_{kind}{'_scratch' if scratch else ''}{variant}"
     name += f"{f'_shaping{shaping:g}' if shaping > 0 else ''}"
     name += f"{f'_kl{kl_coef:g}' if (not scratch and kl_coef != 0.05) else ''}"
-    name += f"{f'_lr{lr:g}' if lr else ''}_seed{seed}"
+    name += f"{f'_lr{lr:g}' if lr else ''}{f'_{tag}' if tag else ''}_seed{seed}"
     kwargs = dict(SCRATCH_KWARGS if scratch else PPO_KWARGS)
     if lr:
         kwargs["learning_rate"] = lr
@@ -220,7 +220,7 @@ def train(use_rbf, scratch, seed, steps, device, shaping, symmetry, pool, lr, kl
                        env_kwargs=dict(gamma=kwargs["gamma"], shaping=shaping),
                        monitor_kwargs=dict(info_keywords=("score", "collision", "steps")))
     policy_kwargs = dict(features_extractor_class=EgoExtractor,
-                         features_extractor_kwargs=dict(use_rbf=use_rbf, pool=pool),
+                         features_extractor_kwargs=dict(use_rbf=use_rbf, pool=pool, arch=arch),
                          net_arch=[], share_features_extractor=False, normalize_images=False)
 
     ref_policy = None
@@ -229,7 +229,7 @@ def train(use_rbf, scratch, seed, steps, device, shaping, symmetry, pool, lr, kl
         cloned = torch.load(RUNS / f"clone_{kind}{variant}{f'_seed{seed}' if seed else ''}" / "policy.pt",
                             map_location="cpu")
         if kl_coef > 0.0:
-            ref_policy = EgoPolicy(use_rbf, pool)
+            ref_policy = EgoPolicy(use_rbf, pool, arch=arch)
             ref_policy.load_state_dict(cloned)
             ref_policy.eval()
             for p in ref_policy.parameters():
@@ -272,6 +272,9 @@ if __name__ == "__main__":
     parser.add_argument("--lr", type=float, default=None)
     parser.add_argument("--kl-coef", type=float, default=0.05)
     parser.add_argument("--warmup", type=int, default=WARMUP)
+    parser.add_argument("--safe-teacher", action="store_true", help="start from the policy cloned with --safe-teacher")
+    parser.add_argument("--tag", default="", help="optional suffix for run name")
+    parser.add_argument("--arch", default="cnn", choices=("cnn", "resnet"), help="EgoPolicy architecture")
     args = parser.parse_args()
     train(not args.raw, args.scratch, args.seed, args.steps, args.device, args.shaping,
-          args.symmetry, args.pool, args.lr, args.kl_coef, args.warmup)
+          args.symmetry, args.pool, args.lr, args.kl_coef, args.warmup, args.safe_teacher, args.tag, args.arch)

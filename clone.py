@@ -12,6 +12,7 @@ import torch.nn.functional as F
 
 from collect_data import DATA, Teacher
 from ego_policy import POOL, EgoPolicy
+from safe_teacher import SafeTeacher
 from evaluate import EVAL_SEEDS, MAX_STEPS, REPEAT, evaluate
 from train_ppo import RUNS
 from visual_env import PALETTE, VisualSnake
@@ -67,7 +68,7 @@ class Agent:
 
 
 @torch.no_grad()
-def play_and_label(policy, seeds, device):
+def play_and_label(policy, seeds, device, teacher_cls=Teacher):
     """The policy plays full episodes, and the expert labels the frames it visits.
 
     All episodes run side by side with one batched forward pass per step. A frame is
@@ -75,7 +76,7 @@ def play_and_label(policy, seeds, device):
     """
     envs = [VisualSnake(gym.make("Snake-v0", max_steps=MAX_STEPS), p_random=0.5, repeat=REPEAT) for _ in seeds]
     current = [to_index(env.reset(seed=seed)[0]) for env, seed in zip(envs, seeds)]
-    teachers, seen = [Teacher() for _ in seeds], [None] * len(envs)
+    teachers, seen = [teacher_cls() for _ in seeds], [None] * len(envs)
     running = list(range(len(envs)))
     frames, targets, food, wrong, steps = [], [], 0, 0, 0
     policy.eval()
@@ -99,9 +100,9 @@ def play_and_label(policy, seeds, device):
     return torch.tensor(np.array(frames)), torch.tensor(targets), food / len(envs), wrong / steps
 
 
-def train(use_rbf, steps, dagger, episodes, device, seed, symmetry, pool, pre_pool=False):
+def train(use_rbf, steps, dagger, episodes, device, seed, symmetry, pool, pre_pool=False, safe_teacher=False, arch="cnn"):
     torch.manual_seed(seed)
-    name = f"clone_{'rbf' if use_rbf else 'raw'}{'_sym' if symmetry else ''}{f'_pool{pool}' if pool != POOL else ''}{'_prepool' if pre_pool else ''}{f'_seed{seed}' if seed else ''}"
+    name = f"clone_{'rbf' if use_rbf else 'raw'}{'_sym' if symmetry else ''}{f'_pool{pool}' if pool != POOL else ''}{'_prepool' if pre_pool else ''}{f'_{arch}' if arch != 'cnn' else ''}{'_safe' if safe_teacher else ''}{f'_seed{seed}' if seed else ''}"
     run = RUNS / name
     run.mkdir(parents=True, exist_ok=True)
     log = open(run / "log.txt", "w")
@@ -115,8 +116,10 @@ def train(use_rbf, steps, dagger, episodes, device, seed, symmetry, pool, pre_po
     val_frames, val_target, val_turn = load("val")
     spread = torch.linspace(0, len(val_frames) - 1, 20 * BATCH).long()  # rows from all validation episodes
     val_frames, val_target, val_turn = val_frames[spread], val_target[spread], val_turn[spread]
-    policy = EgoPolicy(use_rbf, pool, pre_pool=pre_pool).to(device)
-    optimizer = torch.optim.Adam(policy.parameters(), lr=3e-4)
+    policy = EgoPolicy(use_rbf, pool, pre_pool=pre_pool, arch=arch).to(device)
+    optimizer = torch.optim.AdamW(policy.parameters(), lr=3e-4, weight_decay=1e-4) if arch == "resnet" else torch.optim.Adam(policy.parameters(), lr=3e-4)
+    total_grad_steps = steps + dagger * (steps // 2)
+    scheduler = torch.optim.lr_scheduler.CosineAnnealingLR(optimizer, T_max=total_grad_steps, eta_min=3e-5) if arch == "resnet" else None
 
     def fit(steps):
         for step in range(1, steps + 1):
@@ -127,6 +130,8 @@ def train(use_rbf, steps, dagger, episodes, device, seed, symmetry, pool, pre_po
             optimizer.zero_grad()
             loss.backward()
             optimizer.step()
+            if scheduler is not None:
+                scheduler.step()
             if step % 500 == 0 or step == steps:
                 policy.eval()
                 hits = []
@@ -141,10 +146,11 @@ def train(use_rbf, steps, dagger, episodes, device, seed, symmetry, pool, pre_po
                     f"on straight rows {hits[~val_turn].float().mean().item():.3f}")
 
     fit(steps)
+    teacher_cls = SafeTeacher if safe_teacher else Teacher
     for round in range(1, dagger + 1):
         first = 50000 + 1000 * round + DAGGER_EPISODES * seed  # each training seed plays other episodes
         seeds = range(first, first + DAGGER_EPISODES)
-        new_frames, new_target, food, wrong = play_and_label(policy, seeds, device)
+        new_frames, new_target, food, wrong = play_and_label(policy, seeds, device, teacher_cls=teacher_cls)
         frames, target = torch.cat([frames, new_frames]), torch.cat([target, new_target])
         say(f"dagger round {round}: the policy ate {food:.2f} per episode, {len(new_frames)} new frames, "
             f"disagreed with the expert on {wrong:.3f} of its steps, {len(frames)} frames in total")
@@ -165,5 +171,7 @@ if __name__ == "__main__":
     parser.add_argument("--symmetry", action="store_true", help="train on random mirror images and rotations")
     parser.add_argument("--pool", type=int, default=POOL, help="max-pooling of the far view")
     parser.add_argument("--prepool", action="store_true", help="apply learned color projection before far-view pooling")
+    parser.add_argument("--safe-teacher", action="store_true", help="use space-aware SafeTeacher in DAgger rounds")
+    parser.add_argument("--arch", default="cnn", choices=("cnn", "resnet"), help="EgoPolicy architecture")
     args = parser.parse_args()
-    train(not args.raw, args.steps, args.dagger, args.episodes, args.device, args.seed, args.symmetry, args.pool, args.prepool)
+    train(not args.raw, args.steps, args.dagger, args.episodes, args.device, args.seed, args.symmetry, args.pool, args.prepool, args.safe_teacher, args.arch)
