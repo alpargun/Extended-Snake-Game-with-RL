@@ -18,6 +18,7 @@ import torch
 from PIL import Image
 from stable_baselines3 import PPO
 
+from cell_ppo import CellPPOAgent
 from clone import Agent
 from ego_policy import EgoPolicy
 from evaluate import EVAL_SEEDS, MAX_STEPS, evaluate
@@ -29,10 +30,15 @@ from visual_env import VisualSnake
 def load(folder, run, checkpoint):
     path = Path(folder) / run
     if (path / "policy.pt").exists():  # cloned ego-centered policy
-        policy = EgoPolicy(use_rbf="raw" not in run, pool=4 if "pool4" in run else 8)
+        pool = 2 if "pool2" in run else (4 if "pool4" in run else 8)
+        arch = "resnet" if "resnet" in run else "cnn"
+        pre_pool = "prepool" in run
+        policy = EgoPolicy(use_rbf="raw" not in run, pool=pool, pre_pool=pre_pool, arch=arch)
         policy.load_state_dict(torch.load(path / "policy.pt", map_location="cpu"))
         return Agent(policy.eval())
     model = PPO.load(path / checkpoint, device="cpu")
+    if "cell_ppo" in run:
+        return CellPPOAgent(model)
     return PPOAgent(model) if "ego" in run else StackedPolicy(model)  # frame-stack PPO needs its frame history
 
 
