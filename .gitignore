@@ -2,6 +2,7 @@
 __pycache__/
 .DS_Store
 *.log
+logs/
 
 # outputs of training and evaluation
 runs/
@@ -9,6 +10,16 @@ runs_*/
 results/
 data*/
 
-# course material and the discarded first version
+# course material, reports, presentations, media, archives, and discarded versions
 *.pdf
+*.docx
+*.pptx
+*.mp4
+*.zip
+~$*
+report/
 old/
+
+# collaborator Colab diagnostics (kept local only)
+ECEN_522_project_diagnostic/
+ECEN_522_project_final_diagnostic.ipynb

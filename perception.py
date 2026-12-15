@@ -2,10 +2,11 @@
 
 Labels: head position, direction, speed, acceleration and the collision within 3 steps.
 Default: the frame-stack encoder, the starting point of train_ppo.py --pretrained.
-With --ego: the ego-centered network on single frames, for finetune_ppo.py --perception.
+With --ego: the ego-centered network on single or stacked frames, for finetune_ppo.py --perception.
 """
 import argparse
 import json
+import time
 
 import numpy as np
 import torch
@@ -23,10 +24,11 @@ HEADS = dict(head=2, direction=4, speed=1, accel=1, collision=len(KINDS))
 
 
 class Perception(nn.Module):
-    def __init__(self, ego):
+    def __init__(self, ego, n_stack=1, pre_pool=False):
         super().__init__()
         self.ego = ego
-        self.encoder = EgoPolicy(True) if ego else Encoder(N_STACK, RBF())
+        self.n_stack = n_stack
+        self.encoder = EgoPolicy(True, n_stack=n_stack, pre_pool=pre_pool) if ego else Encoder(N_STACK, RBF())
         self.heads = nn.ModuleDict({name: nn.Linear(256, size) for name, size in HEADS.items()})
 
     def features(self, x):
@@ -45,19 +47,25 @@ def load(split):
     return d
 
 
-def batch(d, index, scale, device, ego):
+def batch(d, index, scale, device, ego, n_stack=1):
     """Stacked frames (B, 3k, 80, 80) as the PPO encoder sees them, and the labels.
 
-    With ego: the single palette-index frame (B, 80, 80) of the ego-centered network.
+    With ego: palette-index frame (B, 80, 80) or stacked (B, K, 80, 80) clamped to episode start.
     """
-    frames = []
-    for back in range(N_STACK - 1, -1, -1):
-        rgb = PALETTE[d["frame"][np.maximum(index - back, 0)]]
-        rgb[index - back < d["start"][index]] = 0  # before the episode starts: zeros, as in VecFrameStack
-        frames.append(rgb)
-    x = torch.tensor(np.stack(frames, 1)).permute(0, 1, 4, 2, 3).reshape(len(index), -1, 80, 80).float()
     if ego:
-        x = torch.tensor(d["frame"][index])
+        if n_stack == 1:
+            x = torch.tensor(d["frame"][index])
+        else:
+            starts = d["start"][index]
+            stack = [d["frame"][np.maximum(index - back, starts)] for back in range(n_stack - 1, -1, -1)]
+            x = torch.tensor(np.stack(stack, 1))
+    else:
+        frames = []
+        for back in range(N_STACK - 1, -1, -1):
+            rgb = PALETTE[d["frame"][np.maximum(index - back, 0)]]
+            rgb[index - back < d["start"][index]] = 0  # before the episode starts: zeros, as in VecFrameStack
+            frames.append(rgb)
+        x = torch.tensor(np.stack(frames, 1)).permute(0, 1, 4, 2, 3).reshape(len(index), -1, 80, 80).float()
     y = dict(head=torch.tensor(d["head"][index] / 80, dtype=torch.float32),
              direction=torch.tensor(d["direction"][index]).long(),
              speed=torch.tensor((d["speed"][index] - scale["speed"][0]) / scale["speed"][1], dtype=torch.float32),
@@ -81,7 +89,7 @@ def metrics(model, d, scale, device, batches=100):
     rows = d["rows"][np.linspace(0, len(d["rows"]) - 1, batches * BATCH).astype(int)]
     out, fired = {name: [] for name in HEADS}, []
     for start in range(0, len(rows), BATCH):
-        z = model.features(batch(d, rows[start:start + BATCH], scale, device, model.ego)[0])
+        z = model.features(batch(d, rows[start:start + BATCH], scale, device, model.ego, model.n_stack)[0])
         fired.append((z > 0).any(0).cpu().numpy())
         for name, head in model.heads.items():
             out[name].append(head(z).cpu().numpy())
@@ -103,13 +111,18 @@ def metrics(model, d, scale, device, batches=100):
     for k, kind in enumerate(KINDS):
         if (risk == k).any():
             result[f"collision_recall_{kind}"] = float((predicted[risk == k] == k).mean())
+        if (predicted == k).any():
+            result[f"collision_precision_{kind}"] = float((risk[predicted == k] == k).mean())
+        else:
+            result[f"collision_precision_{kind}"] = 0.0
     return result
 
 
-def train(steps, device, seed, ego):
+def train(steps, device, seed, ego, n_stack=1, pre_pool=False):
     torch.manual_seed(seed)
     rng = np.random.default_rng(seed)
-    run = RUNS / f"perception_{'ego_rbf' if ego else 'rbf'}{f'_seed{seed}' if seed else ''}"
+    suffix = f"{f'_stack{n_stack}' if ego and n_stack > 1 else ''}{'_prepool' if ego and pre_pool else ''}"
+    run = RUNS / f"perception_{'ego_rbf' if ego else 'rbf'}{suffix}{f'_seed{seed}' if seed else ''}"
     run.mkdir(parents=True, exist_ok=True)
     log = open(run / "log.txt", "w")
 
@@ -126,10 +139,11 @@ def train(steps, device, seed, ego):
     weights = torch.tensor(np.minimum(len(rows) / (len(KINDS) * np.maximum(counts, 1)), 50), dtype=torch.float32)
     say(f"{len(rows)} training rows, collision labels {dict(zip(map(str, KINDS), counts.tolist()))}")
 
-    model = Perception(ego).to(device)
+    model = Perception(ego, n_stack=n_stack, pre_pool=pre_pool).to(device)
     optimizer = torch.optim.Adam(model.parameters(), lr=3e-4)
+    start = time.time()
     for step in range(1, steps + 1):
-        x, y = batch(data, rng.choice(rows, BATCH), scale, device, ego)
+        x, y = batch(data, rng.choice(rows, BATCH), scale, device, ego, n_stack)
         loss = loss_fn(model(x), y, weights.to(device))
         optimizer.zero_grad()
         loss.backward()
@@ -140,8 +154,10 @@ def train(steps, device, seed, ego):
                 f"direction {m['direction_accuracy']:.3f}  speed {m['speed_error_cells_per_s']:.2f}  "
                 f"accel {m['accel_error_cells_per_s2']:.2f}  collision {m['collision_accuracy']:.3f}")
 
+    train_minutes = (time.time() - start) / 60
     torch.save(model.encoder.state_dict(), run / "encoder.pt")
-    result = dict(steps=steps, seed=seed, scale=scale, test=metrics(model, load("test"), scale, device))
+    result = dict(steps=steps, seed=seed, n_stack=n_stack, pre_pool=pre_pool, train_minutes=train_minutes,
+                  scale=scale, test=metrics(model, load("test"), scale, device))
     (run / "metrics.json").write_text(json.dumps(result, indent=2))
     say("test: " + json.dumps(result["test"], indent=2))
     log.close()
@@ -152,6 +168,8 @@ if __name__ == "__main__":
     parser.add_argument("--steps", type=int, default=5000)
     parser.add_argument("--device", default="mps")
     parser.add_argument("--seed", type=int, default=0)
-    parser.add_argument("--ego", action="store_true", help="train the ego-centered network on single frames")
+    parser.add_argument("--ego", action="store_true", help="train the ego-centered network")
+    parser.add_argument("--stack", type=int, default=1, help="number of ego-centered frames to stack")
+    parser.add_argument("--prepool", action="store_true", help="apply learned color projection before far-view pooling")
     args = parser.parse_args()
-    train(args.steps, args.device, args.seed, args.ego)
+    train(args.steps, args.device, args.seed, args.ego, args.stack, args.prepool)

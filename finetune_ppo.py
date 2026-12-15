@@ -26,9 +26,10 @@ SCRATCH_KWARGS = dict(PPO_KWARGS, learning_rate=2.5e-4, clip_range=0.2, ent_coef
 class EgoExtractor(BaseFeaturesExtractor):
     """The body of EgoPolicy as an SB3 feature extractor. Input: RGB frames (B, 3, 80, 80), values 0-255."""
 
-    def __init__(self, observation_space, use_rbf, pool=POOL):
-        super().__init__(observation_space, features_dim=256)
-        self.net = EgoPolicy(use_rbf, pool)
+    def __init__(self, observation_space, use_rbf, pool=POOL, arch="cnn"):
+        net = EgoPolicy(use_rbf, pool, arch=arch)
+        super().__init__(observation_space, features_dim=net.features_dim)
+        self.net = net
         self.register_buffer("colors", torch.tensor(PALETTE, dtype=torch.float32))
 
     def forward(self, obs):
@@ -73,12 +74,12 @@ def make_env(repeat, gamma, shaping):
                        shaping_gamma=gamma, shaping_scale=shaping)
 
 
-def train(use_rbf, scratch, seed, steps, device, repeat, shaping, symmetry, perception, pool, lr):
+def train(use_rbf, scratch, seed, steps, device, repeat, shaping, symmetry, perception, pool, lr, sharpen):
     kind = "rbf" if use_rbf else "raw"
     variant = f"{'_sym' if symmetry else ''}{f'_pool{pool}' if pool != POOL else ''}"  # same suffix as the cloned run
     name = f"ppo_ego_{kind}{'_scratch' if scratch else ''}{variant}{'_perception' if perception else ''}"
     name += f"{f'_repeat{repeat}' if repeat > 1 else ''}{f'_shaping{shaping:g}' if shaping != 1 else ''}"
-    name += f"{f'_lr{lr:g}' if lr else ''}_seed{seed}"
+    name += f"{f'_lr{lr:g}' if lr else ''}{f'_sharp{sharpen:g}' if sharpen != 1 else ''}_seed{seed}"
     kwargs, warmup = (SCRATCH_KWARGS, 0) if scratch else (PPO_KWARGS, WARMUP)
     kwargs = dict(kwargs, gamma=kwargs["gamma"] ** repeat)  # same horizon in game time
     if lr:
@@ -98,7 +99,9 @@ def train(use_rbf, scratch, seed, steps, device, repeat, shaping, symmetry, perc
                             map_location="cpu")
         model.policy.pi_features_extractor.net.load_state_dict(cloned)
         model.policy.vf_features_extractor.net.load_state_dict(cloned)
-        model.policy.action_net.load_state_dict({"weight": cloned["actor.weight"], "bias": cloned["actor.bias"]})
+        # logits scaled by sharpen: sampled actions then follow the most probable action more closely
+        model.policy.action_net.load_state_dict({"weight": sharpen * cloned["actor.weight"],
+                                                 "bias": sharpen * cloned["actor.bias"]})
 
     if perception:
         # features from perception.py --ego, the action and value outputs start untrained
@@ -134,6 +137,7 @@ if __name__ == "__main__":
     parser.add_argument("--perception", action="store_true", help="with --scratch: start from the perception features")
     parser.add_argument("--pool", type=int, default=POOL, help="max-pooling of the far view")
     parser.add_argument("--lr", type=float, default=None, help="learning rate instead of the default of the mode")
+    parser.add_argument("--sharpen", type=float, default=1.0, help="scale of the cloned actor's logits")
     args = parser.parse_args()
     train(not args.raw, args.scratch, args.seed, args.steps, args.device, args.repeat, args.shaping, args.symmetry,
-          args.perception, args.pool, args.lr)
+          args.perception, args.pool, args.lr, args.sharpen)
