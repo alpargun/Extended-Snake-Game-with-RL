@@ -63,14 +63,14 @@ uv run python rbf.py
 uv run python collect_data.py
 uv run python perception.py --ego
 
-# Train PPO baseline
-uv run python train_ppo.py --ego --features rbf --seed 0
+# Train frame-stack PPO baseline
+uv run python train_ppo.py --method rbf --seed 0 --steps 3000000
 
 # Train EgoResNet with 16 DAgger rounds on SafeTeacher
-uv run python clone.py --arch resnet --pool 2 --safe-teacher --symmetry --rounds 16 --seed 0
+uv run python clone.py --arch resnet --pool 2 --safe-teacher --symmetry --dagger 16 --seed 0
 
 # Fine-tune with cell-move KL-anchored PPO
-uv run python cell_ppo.py --arch resnet --pool 2 --safe-teacher --seed 0
+uv run python cell_ppo.py --arch resnet --pool 2 --safe-teacher --symmetry --seed 0
 
 # Run 8-fold TTA and 3-seed ensemble evaluation on the 50 held-out mazes
 uv run python eval_tta.py --device mps
