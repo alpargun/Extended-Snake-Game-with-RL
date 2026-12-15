@@ -323,7 +323,6 @@ Notes on E57 to E61:
 - Effective GAE horizon of cell-move PPO: 1 / (1 − 0.985 × 0.95) ≈ 15 cell moves.
 - E56: the matching baseline is the 4x4-pooled cloning run (E41), which had 3.34 food and 0.202 disagreement in DAgger round 1 and 5.21 and 0.203 in round 2. E56 had 4.89 and 0.202 in round 2, so the pre-pool projection is about equal, not worse.
 - Running at the time of writing (`run_overnight.sh`): cell-move PPO for 1.5M moves (kl 0.02, lr 3e-5) on seed 0, then cloning with a space-aware teacher (`safe_teacher.py`) and cell-move PPO on it.
-- Report: `report/report.docx`, `.tex` and `.pdf` contain all results up to E61. `report/report_additions.md` (other agent) is superseded by them.
 
 ## Overnight runs: 1.5M cell-move PPO and SafeTeacher pipeline (2026-12-10, branch `improvements`)
 
