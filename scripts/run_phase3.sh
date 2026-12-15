@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
-cd "$(dirname "$0")"
+cd "$(dirname "$0")/.."
 
 echo "=== [1/4] Prior-weighted search on existing latent_world_model (pw=0.3) ==="
 .venv/bin/python plan_latent.py --depth 6 --margin 0.1 --prior-weight 0.3

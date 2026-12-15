@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
-cd "$(dirname "$0")"
+cd "$(dirname "$0")/.."
 
 echo "=== [1/3] train_ppo raw seed 0 (3M steps) ==="
 .venv/bin/python train_ppo.py --method raw --seed 0 --steps 3000000 --device mps

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
-cd "$(dirname "$0")"
+cd "$(dirname "$0")/.."
 
 WATCH_PID="${1:-70594}"
 echo "=== Waiting for run_resnet_seeds.sh (PID $WATCH_PID) to finish ==="
