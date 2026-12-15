@@ -353,3 +353,27 @@ Notes on E62 to E65:
 Notes on E66 and E67:
 - E66 sets the highest default-start food score in the project (14.56 ± 3.21, 80% of the scripted BFS expert, +3.18 food over E42) with zero wall collisions across all 100 held-out episodes and 64 of 100 timeouts.
 - E67 sets the highest random-start food score in the project (14.18 ± 3.56, +1.06 over E66 and +2.98 over E42), with 38 of 50 random-start episodes reaching 60 s and zero wall or boundary collisions on random starts.
+
+## EgoResNet 3-seed confirmation, 8-fold TTA, ensemble and Colab 24-round follow-up (2026-12-12, branch `improvements`)
+
+50 held-out episodes per protocol (seeds 10000 to 10049), default / random start, 60 Hz physics. Logs: `resnet_seeds.log`, `after_resnet.log`.
+
+| ID | Method | Setup | Food | Return | Survival (s) | Timeouts | Deaths (body / wall / boundary) | Files |
+|---|---|---|---|---|---|---|---|---|
+| E68 | EgoResNet cloning + 16 DAgger on `SafeTeacher`, seed 1 | Same as E66, `--seed 1` | 13.42 ± 3.67 / 12.28 ± 3.45 | 13.14 / 11.88 | 55.0 / 53.4 | 66 of 100 | 31 / 0 / 3 | `results/clone_rbf_sym_pool2_resnet_safe_seed1.csv` |
+| E69 | EgoResNet cloning + 16 DAgger on `SafeTeacher`, seed 2 | Same as E66, `--seed 2` | 14.82 ± 3.09 / 14.52 ± 3.32 | 14.42 / 14.22 | 55.1 / 55.2 | 65 of 100 | 32 / 1 / 2 | `results/clone_rbf_sym_pool2_resnet_safe_seed2.csv` |
+| E70 | EgoResNet seed 0 + 8-fold TTA (`eval_tta.py`) | Dihedral symmetry logit averaging at inference, no retraining | 16.10 ± 3.96 / 15.92 ± 4.30 | 15.88 / 15.50 | 56.5 / 54.7 | 68 of 100 | 28 / 1 / 3 | `results/resnet_safe_seed0_tta.csv` |
+| E71 | EgoResNet seed 1 + 8-fold TTA (`eval_tta.py`) | Same as E70, seed 1 | 14.76 ± 4.13 / 12.76 ± 3.56 | 14.36 / 12.30 | 54.1 / 53.2 | 57 of 100 | 41 / 0 / 2 | `results/resnet_safe_seed1_tta.csv` |
+| E72 | EgoResNet seed 2 + 8-fold TTA (`eval_tta.py`) | Same as E70, seed 2 | 16.40 ± 3.76 / 16.14 ± 4.03 | 16.14 / 15.94 | 56.0 / 56.7 | 77 of 100 | 22 / 0 / 1 | `results/resnet_safe_seed2_tta.csv` |
+| E73 | EgoResNet 3-seed ensemble (`eval_tta.py`) | Logit average of seeds 0, 1, 2 (no TTA) | 15.34 ± 3.96 / 14.54 ± 4.39 | 15.00 / 14.28 | 54.5 / 55.2 | 70 of 100 | 28 / 0 / 2 | `results/resnet_safe_ensemble3.csv` |
+| E74 | EgoResNet 3-seed ensemble + 8-fold TTA (`eval_tta.py`) | Logit average of seeds 0, 1, 2 across all 8 symmetries | 16.54 ± 3.92 / 16.24 ± 3.97 | 16.30 / 15.96 | 56.6 / 56.5 | 74 of 100 | 23 / 0 / 3 | `results/resnet_safe_ensemble3_tta.csv` |
+| E75 | Cell-move KL-PPO on EgoResNet clone, seed 1 | Same as E67, `--seed 1` (500k moves) | 12.00 ± 3.35 / 12.52 ± 3.72 | 11.58 / 12.10 | 52.5 / 52.2 | 58 of 100 | 39 / 3 / 0 | `results/cell_ppo_ego_rbf_sym_pool2_resnet_safe_seed1.csv` |
+| E76 | Cell-move KL-PPO on EgoResNet clone, seed 2 | Same as E67, `--seed 2` (500k moves, 173.6 min) | 15.04 ± 3.37 / 13.22 ± 3.71 | 14.66 / 12.68 | 54.3 / 50.6 | 54 of 100 | 43 / 1 / 2 | `results/cell_ppo_ego_rbf_sym_pool2_resnet_safe_seed2.csv` |
+| E77 | Pure `SafeTeacher` 24-round EgoResNet, seed 2 (Colab L4) | Pure `SafeTeacher` init + 2.5x round-0 turn weighting, 24 DAgger rounds (2,507,155 frames, final disagreement 0.054, val acc 0.980) | 14.80 ± 4.40 / 13.98 ± 4.41 | 14.46 / 13.60 | 53.2 / 54.6 | 64 of 100 | 30 / 3 / 3 | `runs/clone_rbf_sym_pool2_resnet_puresafe_r24_seed2/policy.pt` |
+
+Notes on E68 to E77:
+- 3-seed EgoResNet cloned mean: `14.27 ± 0.74 / 13.31 ± 1.13` (only 1 wall death across 300 episodes).
+- 3-seed EgoResNet + 8-fold TTA mean: `15.75 ± 0.87 / 14.94 ± 1.89` (+1.48 / +1.63 food over single-pass with zero retraining).
+- 3-seed EgoResNet ensemble + 8-fold TTA (E74): `16.54 / 16.24` (90.4% of BFS expert on default start, 88.1% on random start, 74 of 100 timeouts, 0 wall deaths).
+- 3-seed EgoResNet + cell-move KL-PPO mean: `13.47 ± 1.52 / 13.31 ± 0.83` (matches cloned random-start mean with higher seed variance, seed 2 reaches 15.04 default).
+- E77 confirms that scaling to 24 rounds on pure `SafeTeacher` (2.5M frames) lowers disagreement to 5.4% and reaches 98.0% val accuracy while single-pass held-out food stays near the 16-round saturation plateau (14.80 / 13.98).
