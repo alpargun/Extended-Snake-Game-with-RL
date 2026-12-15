@@ -4,9 +4,9 @@ Pixel-only RL, DAgger imitation, and latent world models for an accelerating 2D 
 
 Each episode generates a new random maze from a seed. Below are three unseen test mazes (from the held-out test set, seeds `10000` to `10049`) played from raw RGB frames only, with no simulator state at inference:
 
-| Default start (test seed 10003) | Default start (test seed 10007) | Random start (test seed 10014) |
+| Default start (test seed 10003) | Default start (test seed 10028) | Random start (test seed 10014) |
 |---|---|---|
-| ![Test seed 10003](videos/clone_rbf_sym_pool2_resnet_safe_seed10003.gif) | ![Test seed 10007](videos/clone_rbf_sym_pool2_resnet_safe_seed10007.gif) | ![Test seed 10014](videos/clone_rbf_sym_pool2_resnet_safe_seed10014_random.gif) |
+| ![Test seed 10003](videos/clone_rbf_sym_pool2_resnet_safe_seed10003.gif) | ![Test seed 10028](videos/clone_rbf_sym_pool2_resnet_safe_seed10028.gif) | ![Test seed 10014](videos/clone_rbf_sym_pool2_resnet_safe_seed10014_random.gif) |
 
 ## Task
 
